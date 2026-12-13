@@ -185,7 +185,7 @@ export default function App() {
   ];
 
   const appShell = (
-    <div className="min-h-screen flex flex-col bg-[#F8F8F6] text-zinc-900 dark:bg-[#09090B] dark:text-zinc-100">
+    <div className="min-h-screen flex flex-col bg-[#F6F7F5] text-slate-900 dark:bg-[#0C0F14] dark:text-slate-100">
       {/* Mandatory Case A Google Maps Demo Key Quota Warning Banner */}
       {quotaExceeded && (
         <div
@@ -207,19 +207,17 @@ export default function App() {
         </div>
       )}
 
-      {/* Strict 3-Zone Top Navigation Bar (Desktop & Compact Mobile) */}
-      <header className="sticky top-0 z-30 h-16 bg-[#F8F8F6]/90 dark:bg-[#09090B]/90 backdrop-blur-md border-b border-zinc-200/80 dark:border-white/[0.07]">
+      {/* Top Navigation Bar */}
+      <header className="sticky top-0 z-30 h-15 bg-[#F6F7F5]/92 dark:bg-[#0C0F14]/92 backdrop-blur-md border-b border-slate-200/80 dark:border-white/[0.08]">
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-6">
-          {/* Zone 1: Single text element wordmark */}
           <button
             type="button"
             onClick={() => setActiveTab('plan')}
-            className="font-display text-lg font-semibold tracking-tight text-zinc-950 dark:text-zinc-50 whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 rounded"
+            className="font-display text-lg font-semibold tracking-tight text-slate-950 dark:text-slate-50 whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 rounded"
           >
             NightWalk Chennai
           </button>
 
-          {/* Zone 2: 6 clean single-line text navigation links */}
           <nav
             aria-label="Primary navigation"
             className="hidden md:flex items-center gap-6 text-sm font-medium"
@@ -234,8 +232,8 @@ export default function App() {
                   aria-current={active ? 'page' : undefined}
                   className={`py-1.5 whitespace-nowrap shrink-0 border-b-2 transition-colors ${
                     active
-                      ? 'border-amber-500 text-zinc-950 dark:text-zinc-50'
-                      : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100'
+                      ? 'border-amber-500 text-slate-950 dark:text-slate-50'
+                      : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-slate-100'
                   }`}
                 >
                   {item.label}
@@ -244,12 +242,11 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: 1 primary contextual action */}
           <div className="flex items-center shrink-0">
             <button
               type="button"
               onClick={() => setActiveTab('help')}
-              className="px-4 py-2 text-xs font-semibold rounded-lg bg-zinc-950 dark:bg-amber-500 text-white dark:text-zinc-950 hover:bg-zinc-800 dark:hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0"
+              className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0"
             >
               Help Contacts
             </button>
@@ -257,27 +254,27 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content Area + Refined Workspace Utility Strip */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 pb-24 md:pb-12 space-y-6">
-        {/* Workspace Utility Toolbar (Persona Switch, Night/Daylight Toggle, Text-only Mode) */}
+      {/* Main Content Area */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 pb-24 md:pb-10 space-y-5">
+        {/* Quiet Controls Strip (no floating telemetry) */}
         <div
           aria-label="Workspace controls"
-          className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-zinc-200/80 dark:border-white/[0.07] text-xs"
+          className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200/80 dark:border-white/[0.07] text-xs"
         >
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <label
               htmlFor="persona-switcher"
-              className="inline-flex items-center gap-1.5 text-zinc-600 dark:text-zinc-400 font-medium whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-400 font-medium whitespace-nowrap"
             >
               <UserCheck className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-              Role
+              Account
             </label>
             <select
               id="persona-switcher"
               disabled={sessionBusy}
               value={session.personaId}
               onChange={(e) => void handleSwitchPersona(e.target.value)}
-              className="min-h-[36px] px-2.5 py-1 text-xs font-medium rounded-lg bg-white dark:bg-[#111216] border border-zinc-200 dark:border-white/[0.1] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-500"
+              className="min-h-[34px] px-2.5 py-1 text-xs font-medium rounded-lg bg-white dark:bg-[#131820] border border-slate-200 dark:border-white/[0.1] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500"
             >
               <option value="anonymous">Anonymous Browsing</option>
               <option value="student-a">Student A (Pilot Reviewer)</option>
@@ -285,24 +282,20 @@ export default function App() {
               <option value="moderator-1">Moderator 1 (Lead Reviewer)</option>
               <option value="moderator-2">Moderator 2 (Backup Rota)</option>
             </select>
-            <span className="hidden sm:inline text-zinc-500 dark:text-zinc-400 font-mono tabular-nums">
-              · {activeNotices.length} active notice(s) · Rev 1.{conditionRevision}
-            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Mobile quick access for Ride & Moderate */}
             <button
               type="button"
               onClick={() => setActiveTab('ride')}
-              className="md:hidden min-h-[36px] px-2.5 py-1 text-xs font-medium rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#111216] text-zinc-700 dark:text-zinc-200"
+              className="md:hidden min-h-[34px] px-2.5 py-1 text-xs font-medium rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#131820] text-slate-700 dark:text-slate-200"
             >
               Ride
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('moderate')}
-              className="md:hidden min-h-[36px] px-2.5 py-1 text-xs font-medium rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#111216] text-zinc-700 dark:text-zinc-200"
+              className="md:hidden min-h-[34px] px-2.5 py-1 text-xs font-medium rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#131820] text-slate-700 dark:text-slate-200"
             >
               Moderate
             </button>
@@ -311,7 +304,7 @@ export default function App() {
               type="button"
               onClick={() => setTextScale((prev) => (prev === 'standard' ? 'large' : 'standard'))}
               aria-label={textScale === 'large' ? 'Switch to standard text size' : 'Switch to larger text size'}
-              className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#111216] text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-[#181A20] transition-colors whitespace-nowrap"
+              className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#131820] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1B222D] transition-colors whitespace-nowrap"
             >
               <span className="font-display font-bold text-amber-600 dark:text-amber-400">Aa</span>
               {textScale === 'large' ? 'Large text' : 'Text size'}
@@ -320,7 +313,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setTextOnlyMode((prev) => !prev)}
-              className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#111216] text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-[#181A20] transition-colors whitespace-nowrap"
+              className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#131820] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1B222D] transition-colors whitespace-nowrap"
             >
               {textOnlyMode ? (
                 <>
@@ -329,7 +322,7 @@ export default function App() {
                 </>
               ) : (
                 <>
-                  <FileText className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
+                  <FileText className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
                   Text-only
                 </>
               )}
@@ -339,7 +332,7 @@ export default function App() {
               type="button"
               onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
               aria-label={theme === 'dark' ? 'Switch to daylight mode' : 'Switch to night mode'}
-              className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#111216] text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-[#181A20] transition-colors whitespace-nowrap"
+              className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#131820] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1B222D] transition-colors whitespace-nowrap"
             >
               {theme === 'dark' ? (
                 <>
@@ -348,7 +341,7 @@ export default function App() {
                 </>
               ) : (
                 <>
-                  <Moon className="w-3.5 h-3.5 text-zinc-700" aria-hidden="true" />
+                  <Moon className="w-3.5 h-3.5 text-slate-700" aria-hidden="true" />
                   Night mode
                 </>
               )}
@@ -368,10 +361,7 @@ export default function App() {
             onToggleTextOnly={() => setTextOnlyMode((prev) => !prev)}
             onOpenRideWithContext={handleOpenRideWithContext}
             onStartSafeWalk={handleStartSafeWalk}
-            onOpenResponseMarketplace={() => setActiveTab('response')}
             onOpenReportForSegment={handleOpenReportForSegment}
-            onOpenReport={() => setActiveTab('report')}
-            onOpenModerate={() => setActiveTab('moderate')}
             onOpenHelp={() => setActiveTab('help')}
             onConditionsUpdated={refreshGraphAndNotices}
           />
@@ -433,7 +423,7 @@ export default function App() {
       {/* Mobile Fixed Bottom Thumb-Zone Navigation (Aggregate sticky height <= 15% of 844px) */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-[#F8F8F6]/95 dark:bg-[#09090B]/95 backdrop-blur-md border-t border-zinc-200 dark:border-white/[0.08] grid grid-cols-5 items-center"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-[#F6F7F5]/95 dark:bg-[#0C0F14]/95 backdrop-blur-md border-t border-slate-200 dark:border-white/[0.08] grid grid-cols-5 items-center"
       >
         {mobileNavItems.map((item) => {
           const Icon = item.icon;

@@ -6,17 +6,14 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
-  Compass,
   Crosshair,
-  ExternalLink,
   Flag,
   Newspaper,
   Radio,
-  RefreshCw,
   Search,
-  Shield,
   ShieldAlert,
-  Star,
+  SlidersHorizontal,
+  Train,
 } from 'lucide-react';
 import { formatCategory } from '../domain/routing';
 import type {
@@ -30,61 +27,29 @@ import type {
   RouteSearchResponse,
 } from '../domain/types';
 import { useChennaiAutocomplete, type ResolvedGooglePlace } from '../hooks/useChennaiAutocomplete';
-import { api } from '../lib/api';
+import { api, type TransitPlace } from '../lib/api';
 import { CampusMap, type LiveGoogleRouteSummary } from './CampusMap';
-import { FeaturesShowcase } from './FeaturesShowcase';
 
 interface CorridorPreset {
   id: string;
   label: string;
-  zoneLabel: string;
   originId: string;
   destinationId: string;
-  description: string;
 }
 
 const CORRIDOR_PRESETS: CorridorPreset[] = [
-  {
-    id: 'potheri-fixture',
-    label: 'Potheri / SRM KTR (S → D)',
-    zoneLabel: 'Pilot Fixture',
-    originId: 'node-S',
-    destinationId: 'node-D',
-    description: 'Walk A (9 min, lighting fault) vs Walk B (12 min, 120m limited check, gate at B)',
-  },
-  {
-    id: 'tambaram-corridor',
-    label: 'Tambaram Station → Sanatorium',
-    zoneLabel: 'South Chennai',
-    originId: 'node-T1',
-    destinationId: 'node-T4',
-    description: 'Compare market shortcut with drain excavation vs lit arterial promenade',
-  },
-  {
-    id: 'guindy-adyar',
-    label: 'Guindy Metro → Madhya Kailash',
-    zoneLabel: 'IT Corridor',
-    originId: 'node-G1',
-    destinationId: 'node-G4',
-    description: 'Compare Sardar Patel direct path vs Gandhi Mandapam avenue',
-  },
-  {
-    id: 'velachery-omr',
-    label: 'Velachery MRTS → OMR Taramani',
-    zoneLabel: 'OMR Link',
-    originId: 'node-V1',
-    destinationId: 'node-V4',
-    description: 'Compare 100ft road shoulder vs Baby Nagar residential lit route',
-  },
-  {
-    id: 'disconnected-x',
-    label: 'Disconnected Landmark X Test',
-    zoneLabel: 'Coverage Edge',
-    originId: 'node-S',
-    destinationId: 'node-X',
-    description: 'Verify no-route explanation and pickup bay fallback when a path is unlinked',
-  },
+  { id: 'potheri-fixture', label: 'Potheri (S → D)', originId: 'node-S', destinationId: 'node-D' },
+  { id: 'guindy-adyar', label: 'Guindy → Adyar', originId: 'node-G1', destinationId: 'node-G4' },
+  { id: 'tambaram-corridor', label: 'Tambaram → Sanatorium', originId: 'node-T1', destinationId: 'node-T4' },
+  { id: 'velachery-omr', label: 'Velachery → OMR', originId: 'node-V1', destinationId: 'node-V4' },
+  { id: 'disconnected-x', label: 'Disconnected test (X)', originId: 'node-S', destinationId: 'node-X' },
 ];
+
+const PILOT_AREA_TO_PRESET: Record<string, CorridorPreset> = {
+  Guindy: CORRIDOR_PRESETS[1],
+  Tambaram: CORRIDOR_PRESETS[2],
+  Velachery: CORRIDOR_PRESETS[3],
+};
 
 interface PlannerViewProps {
   graph: GraphSnapshot | null;
@@ -97,7 +62,7 @@ interface PlannerViewProps {
   onOpenRideWithContext: (
     pickup: PickupPoint | null,
     destinationLabel: string,
-    destinationPos: { lat: number; lng: number } | null,
+    destinationPos: LatLng | null,
   ) => void;
   onStartSafeWalk: (ctx: {
     originLabel: string;
@@ -105,12 +70,13 @@ interface PlannerViewProps {
     zoneId: string;
     routeGeometry: LatLng[];
   }) => void;
-  onOpenResponseMarketplace: () => void;
   onOpenReportForSegment: (segmentId: string) => void;
-  onOpenReport: () => void;
-  onOpenModerate: () => void;
   onOpenHelp: () => void;
   onConditionsUpdated: () => Promise<void>;
+}
+
+function cleanNodeLabel(label: string): string {
+  return label.replace(/\s*\(Pilot Fixture\)|\s*\(Pilot\)/g, '');
 }
 
 export function PlannerView({
@@ -123,30 +89,27 @@ export function PlannerView({
   onToggleTextOnly,
   onOpenRideWithContext,
   onStartSafeWalk,
-  onOpenResponseMarketplace,
   onOpenReportForSegment,
-  onOpenReport,
-  onOpenModerate,
   onOpenHelp,
   onConditionsUpdated,
 }: PlannerViewProps) {
-  const [searchMode, setSearchMode] = useState<'surveyed' | 'chennai_live'>('surveyed');
+  const [searchMode, setSearchMode] = useState<'surveyed' | 'transit' | 'chennai_live'>('surveyed');
+
+  // Surveyed night walks state
   const [originId, setOriginId] = useState<string>('node-S');
   const [destinationId, setDestinationId] = useState<string>('node-D');
-  const [directoryFilter, setDirectoryFilter] = useState<string>('');
   const [departPreset, setDepartPreset] = useState<'20:00_ist' | '22:30_ist' | '10:00_ist'>('20:00_ist');
   const [gateClosingPreset, setGateClosingPreset] = useState<'20:15' | '20:05'>('20:15');
   const [maxExtraMinutes, setMaxExtraMinutes] = useState<number>(3);
   const [stepFreeOnly, setStepFreeOnly] = useState<boolean>(false);
+  const [showFilters, setShowFilters] = useState<boolean>(false);
 
-  // Multi-factor safety & custom route preference parameters
   const [routePriority, setRoutePriority] = useState<RoutePriorityMode>('safest_balanced');
   const [prioritizePoliceHospitals, setPrioritizePoliceHospitals] = useState<boolean>(true);
   const [prioritizeResidentialGuards, setPrioritizeResidentialGuards] = useState<boolean>(true);
   const [avoidLateNightGatherings, setAvoidLateNightGatherings] = useState<boolean>(true);
   const [includeNewsRiskFactor, setIncludeNewsRiskFactor] = useState<boolean>(true);
 
-  // Live Gemini Search Grounded News Safety Brief state
   const [newsBrief, setNewsBrief] = useState<NewsSafetyBrief | null>(null);
   const [newsLoading, setNewsLoading] = useState<boolean>(false);
   const [newsError, setNewsError] = useState<string | null>(null);
@@ -158,7 +121,17 @@ export function PlannerView({
   const [routeError, setRouteError] = useState<string | null>(null);
   const [gpsNotice, setGpsNotice] = useState<string | null>(null);
 
-  // Live Chennai Google Places search state
+  // Chennai Transit SQLite directory state
+  const [transitQuery, setTransitQuery] = useState<string>('');
+  const [transitArea, setTransitArea] = useState<'Guindy' | 'Tambaram' | 'Velachery' | ''>('Guindy');
+  const [transitFeed, setTransitFeed] = useState<'cmrl' | 'suburban' | 'mtc' | ''>('');
+  const [transitResults, setTransitResults] = useState<TransitPlace[]>([]);
+  const [transitHasMore, setTransitHasMore] = useState<boolean>(false);
+  const [transitLoading, setTransitLoading] = useState<boolean>(false);
+  const [transitError, setTransitError] = useState<string | null>(null);
+  const [selectedTransitPlace, setSelectedTransitPlace] = useState<TransitPlace | null>(null);
+
+  // Live Google Places state
   const [liveOriginQuery, setLiveOriginQuery] = useState<string>('');
   const [liveDestQuery, setLiveDestQuery] = useState<string>('');
   const [liveOriginPlace, setLiveOriginPlace] = useState<ResolvedGooglePlace | null>(null);
@@ -166,28 +139,19 @@ export function PlannerView({
   const [liveRouteSummary, setLiveRouteSummary] = useState<LiveGoogleRouteSummary | null>(null);
   const [liveRouteError, setLiveRouteError] = useState<string | null>(null);
 
-  const originAuto = useChennaiAutocomplete(searchMode === 'chennai_live' && !liveOriginPlace ? liveOriginQuery : '');
-  const destAuto = useChennaiAutocomplete(searchMode === 'chennai_live' && !liveDestPlace ? liveDestQuery : '');
+  const originAuto = useChennaiAutocomplete(
+    searchMode === 'chennai_live' && !liveOriginPlace ? liveOriginQuery : '',
+  );
+  const destAuto = useChennaiAutocomplete(
+    searchMode === 'chennai_live' && !liveDestPlace ? liveDestQuery : '',
+  );
 
   const departAtUtc = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10);
-    if (departPreset === '20:00_ist') return `${today}T14:30:00.000Z`; // 20:00 IST today
-    if (departPreset === '22:30_ist') return `${today}T17:00:00.000Z`; // 22:30 IST today
-    return `${today}T04:30:00.000Z`; // 10:00 IST today
+    if (departPreset === '20:00_ist') return `${today}T14:30:00.000Z`;
+    if (departPreset === '22:30_ist') return `${today}T17:00:00.000Z`;
+    return `${today}T04:30:00.000Z`;
   }, [departPreset]);
-
-  const filteredNodes = useMemo(() => {
-    if (!graph) return [];
-    const q = directoryFilter.trim().toLowerCase();
-    if (!q) return graph.nodes;
-    return graph.nodes.filter(
-      (n) =>
-        n.label.toLowerCase().includes(q) ||
-        n.tamilLabel.toLowerCase().includes(q) ||
-        n.zoneName.toLowerCase().includes(q) ||
-        n.aliases.some((a) => a.toLowerCase().includes(q)),
-    );
-  }, [graph, directoryFilter]);
 
   const abortRef = useRef<AbortController | null>(null);
 
@@ -252,6 +216,80 @@ export function PlannerView({
     includeNewsRiskFactor,
   ]);
 
+  useEffect(() => {
+    void fetchRoutes();
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [fetchRoutes, conditionRevision]);
+
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === 'visible' && searchMode === 'surveyed') {
+        void fetchRoutes();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [fetchRoutes, searchMode]);
+
+  // Query Chennai Transit SQLite directory when Transit tab is active
+  useEffect(() => {
+    if (searchMode !== 'transit') return;
+    const trimmed = transitQuery.trim();
+    if (!transitArea && trimmed.length < 2) {
+      setTransitResults([]);
+      setTransitHasMore(false);
+      setTransitError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setTransitLoading(true);
+      setTransitError(null);
+      try {
+        const res = await api.searchTransit(
+          {
+            q: trimmed || undefined,
+            area: transitArea || undefined,
+            feed: transitFeed || undefined,
+            limit: 30,
+          },
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        setTransitResults(res.places);
+        setTransitHasMore(res.hasMore);
+        setSelectedTransitPlace((prev) =>
+          prev && res.places.some((p) => p.id === prev.id) ? prev : res.places[0] ?? null,
+        );
+      } catch (err: unknown) {
+        if ((err as Error)?.name === 'AbortError') return;
+        setTransitError(err instanceof Error ? err.message : 'Transit directory unavailable.');
+      } finally {
+        if (!controller.signal.aborted) {
+          setTransitLoading(false);
+        }
+      }
+    }, 180);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [searchMode, transitQuery, transitArea, transitFeed]);
+
+  const originNode = useMemo(
+    () => graph?.nodes.find((n) => n.id === originId) ?? null,
+    [graph, originId],
+  );
+  const destinationNode = useMemo(
+    () => graph?.nodes.find((n) => n.id === destinationId) ?? null,
+    [graph, destinationId],
+  );
+  const nearestPickup = routeResult?.reachablePickups[0]?.pickup ?? null;
+
   const handleScanLocalNews = async () => {
     const activeZone = originNode?.zoneId ?? 'potheri-pilot';
     const areaQuery = originNode?.zoneName ?? 'Potheri SRM Chennai';
@@ -271,42 +309,21 @@ export function PlannerView({
     }
   };
 
-  // Refetch routes whenever parameters or moderator conditionRevision changes
-  useEffect(() => {
-    void fetchRoutes();
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, [fetchRoutes, conditionRevision]);
-
-  // Refresh when tab returns to foreground (Guide §4)
-  useEffect(() => {
-    const onVis = () => {
-      if (document.visibilityState === 'visible' && searchMode === 'surveyed') {
-        void fetchRoutes();
-      }
-    };
-    document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
-  }, [fetchRoutes, searchMode]);
-
   const handleUseGps = () => {
     setGpsNotice(null);
     if (!navigator.geolocation) {
-      setGpsNotice('Location services are unavailable in this browser. Continue with manual landmark search.');
+      setGpsNotice('Location services unavailable. Select a landmark manually.');
       return;
     }
-    setGpsNotice('Checking location locally to match the nearest surveyed Chennai landmark…');
+    setGpsNotice('Checking nearest surveyed Chennai landmark…');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         if (!graph) return;
-        const userLat = pos.coords.latitude;
-        const userLng = pos.coords.longitude;
         let closest: GraphNode | null = null;
         let bestSq = Infinity;
         for (const node of graph.nodes) {
-          const dLat = node.position.lat - userLat;
-          const dLng = node.position.lng - userLng;
+          const dLat = node.position.lat - pos.coords.latitude;
+          const dLng = node.position.lng - pos.coords.longitude;
           const sq = dLat * dLat + dLng * dLng;
           if (sq < bestSq) {
             bestSq = sq;
@@ -316,29 +333,19 @@ export function PlannerView({
         const approxKm = Math.sqrt(bestSq) * 111;
         if (closest && approxKm <= 1.5) {
           setOriginId(closest.id);
-          setGpsNotice(`Snapped locally to nearest surveyed node: ${closest.label}.`);
+          setGpsNotice(`Matched nearest landmark: ${cleanNodeLabel(closest.label)}.`);
         } else if (closest) {
           setGpsNotice(
-            `Current location is ~${approxKm.toFixed(1)} km outside surveyed night corridors. Closest surveyed node is ${closest.label} — select manually or use Live Chennai Places.`,
+            `~${approxKm.toFixed(1)} km outside surveyed corridors. Closest landmark: ${cleanNodeLabel(closest.label)}.`,
           );
         }
       },
       () => {
-        setGpsNotice('Location permission declined or unavailable. Manual search remains fully active.');
+        setGpsNotice('Location access denied. Manual search remains active.');
       },
       { enableHighAccuracy: false, timeout: 6000 },
     );
   };
-
-  const originNode = useMemo(
-    () => graph?.nodes.find((n) => n.id === originId) ?? null,
-    [graph, originId],
-  );
-  const destinationNode = useMemo(
-    () => graph?.nodes.find((n) => n.id === destinationId) ?? null,
-    [graph, destinationId],
-  );
-  const nearestPickup = routeResult?.reachablePickups[0]?.pickup ?? null;
 
   const handleLiveRouteResult = useCallback(
     (summary: LiveGoogleRouteSummary | null, error: string | null) => {
@@ -348,209 +355,173 @@ export function PlannerView({
     [],
   );
 
-  const scrollToPlanner = () => {
-    const el = document.getElementById('planner-workspace');
-    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
   return (
-    <div className="space-y-12">
-      {/* Primary Interactive Route Planner + Live Chennai Map Split */}
-      <div
-        id="planner-workspace"
-        className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start scroll-mt-20"
-      >
-        {/* Left Column: Manual Search, Detour & Schedule Controls, Route Comparison */}
-        <div className="lg:col-span-5 flex flex-col gap-5">
-          {/* Search Mode & Corridor Presets */}
-          <section
-            aria-label="Route search controls"
-            className="bg-white dark:bg-[#111216] border border-zinc-200 dark:border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-4"
-          >
-            <div className="flex flex-col gap-3">
-              <h1 className="font-display text-xl font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">
-                Compare Night Walks
-              </h1>
-              <div
-                role="tablist"
-                aria-label="Search source"
-                className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-[#09090B] border border-zinc-200/80 dark:border-white/[0.08] w-full"
+    <div id="planner-workspace" className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Left Column: Search + Route Comparison / Transit Results */}
+      <div className="lg:col-span-5 flex flex-col gap-4">
+        <section
+          aria-label="Route and transit search"
+          className="bg-white dark:bg-[#131820] border border-slate-200 dark:border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-4"
+        >
+          <div className="space-y-3">
+            <h1 className="font-display text-lg font-semibold tracking-tight text-slate-950 dark:text-slate-50">
+              Plan After-Dark Travel
+            </h1>
+
+            <div
+              role="tablist"
+              aria-label="Planner mode"
+              className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0C0F14] border border-slate-200/80 dark:border-white/[0.08]"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={searchMode === 'surveyed'}
+                onClick={() => {
+                  setSearchMode('surveyed');
+                  setSelectedTransitPlace(null);
+                }}
+                className={`px-2 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap text-center ${
+                  searchMode === 'surveyed'
+                    ? 'bg-white text-slate-950 shadow-xs dark:bg-amber-500/15 dark:text-amber-300 dark:ring-1 dark:ring-amber-500/40'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-slate-200'
+                }`}
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={searchMode === 'surveyed'}
-                  onClick={() => setSearchMode('surveyed')}
-                  className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap text-center ${
-                    searchMode === 'surveyed'
-                      ? 'bg-white dark:bg-[#1C1E24] text-zinc-950 dark:text-zinc-50 shadow-xs'
-                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200'
-                  }`}
-                >
-                  Surveyed Corridors
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={searchMode === 'chennai_live'}
-                  onClick={() => setSearchMode('chennai_live')}
-                  className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap text-center ${
-                    searchMode === 'chennai_live'
-                      ? 'bg-white dark:bg-[#1C1E24] text-zinc-950 dark:text-zinc-50 shadow-xs'
-                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200'
-                  }`}
-                >
-                  Chennai Places
-                </button>
-              </div>
+                Night Walks
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={searchMode === 'transit'}
+                onClick={() => setSearchMode('transit')}
+                className={`px-2 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap text-center ${
+                  searchMode === 'transit'
+                    ? 'bg-white text-slate-950 shadow-xs dark:bg-amber-500/15 dark:text-amber-300 dark:ring-1 dark:ring-amber-500/40'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-slate-200'
+                }`}
+              >
+                Chennai Transit
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={searchMode === 'chennai_live'}
+                onClick={() => {
+                  setSearchMode('chennai_live');
+                  setSelectedTransitPlace(null);
+                }}
+                className={`px-2 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap text-center ${
+                  searchMode === 'chennai_live'
+                    ? 'bg-white text-slate-950 shadow-xs dark:bg-amber-500/15 dark:text-amber-300 dark:ring-1 dark:ring-amber-500/40'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-slate-200'
+                }`}
+              >
+                Places Search
+              </button>
             </div>
+          </div>
 
-            {searchMode === 'surveyed' ? (
-              <>
-                {/* Quick Corridor Presets */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 block">
-                    Quick Chennai pilot corridors
+          {searchMode === 'surveyed' && (
+            <div className="space-y-3.5">
+              {/* Quick Pilot Corridors */}
+              <div className="flex gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
+                {CORRIDOR_PRESETS.map((preset) => {
+                  const active = originId === preset.originId && destinationId === preset.destinationId;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setOriginId(preset.originId);
+                        setDestinationId(preset.destinationId);
+                      }}
+                      className={`shrink-0 px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-amber-500/12 border-amber-500/70 text-amber-800 dark:text-amber-300'
+                          : 'bg-slate-50 dark:bg-[#0C0F14] border-slate-200 dark:border-white/[0.08] text-slate-700 dark:text-slate-300 hover:border-slate-400 dark:hover:border-white/20'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Origin & Destination */}
+              <div className="grid grid-cols-1 gap-2.5">
+                <div>
+                  <label
+                    htmlFor="origin-select"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                  >
+                    Start
                   </label>
-                  <div className="flex gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
-                    {CORRIDOR_PRESETS.map((preset) => {
-                      const active =
-                        originId === preset.originId && destinationId === preset.destinationId;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => {
-                            setOriginId(preset.originId);
-                            setDestinationId(preset.destinationId);
-                          }}
-                          className={`shrink-0 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
-                            active
-                              ? 'bg-amber-500/12 border-amber-500/70 text-amber-800 dark:text-amber-300'
-                              : 'bg-zinc-50 dark:bg-[#09090B] border-zinc-200 dark:border-white/[0.08] text-zinc-700 dark:text-zinc-300 hover:border-zinc-400 dark:hover:border-white/25'
-                          }`}
-                        >
-                          {preset.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <select
+                    id="origin-select"
+                    value={originId}
+                    onChange={(e) => setOriginId(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-2 text-sm rounded-lg bg-slate-50 dark:bg-[#0C0F14] border border-slate-200 dark:border-white/[0.09] text-slate-950 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500/70"
+                  >
+                    {(graph?.nodes ?? []).map((node) => (
+                      <option key={node.id} value={node.id}>
+                        {cleanNodeLabel(node.label)}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                {/* Manual Directory Search Filter */}
-                <div className="relative">
-                  <Search
-                    className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="search"
-                    aria-label="Filter surveyed Chennai landmarks by English or Tamil name"
-                    value={directoryFilter}
-                    onChange={(e) => setDirectoryFilter(e.target.value)}
-                    placeholder="Filter landmarks (Potheri, Tambaram, Guindy, Velachery)"
-                    className="w-full min-h-[42px] pl-9 pr-3 py-2 text-sm rounded-lg bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-white/[0.09] text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-amber-500/70"
-                  />
+                <div>
+                  <label
+                    htmlFor="destination-select"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                  >
+                    Destination
+                  </label>
+                  <select
+                    id="destination-select"
+                    value={destinationId}
+                    onChange={(e) => setDestinationId(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-2 text-sm rounded-lg bg-slate-50 dark:bg-[#0C0F14] border border-slate-200 dark:border-white/[0.09] text-slate-950 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500/70"
+                  >
+                    {(graph?.nodes ?? []).map((node) => (
+                      <option key={node.id} value={node.id}>
+                        {cleanNodeLabel(node.label)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Departure Time & Detour Allowance */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                <div>
+                  <label
+                    htmlFor="depart-time-select"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                  >
+                    Departure (IST)
+                  </label>
+                  <select
+                    id="depart-time-select"
+                    value={departPreset}
+                    onChange={(e) =>
+                      setDepartPreset(e.target.value as '20:00_ist' | '22:30_ist' | '10:00_ist')
+                    }
+                    className="w-full min-h-[40px] px-3 py-2 text-sm rounded-lg bg-slate-50 dark:bg-[#0C0F14] border border-slate-200 dark:border-white/[0.09] text-slate-950 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500/70"
+                  >
+                    <option value="20:00_ist">20:00 IST (Evening)</option>
+                    <option value="22:30_ist">22:30 IST (Late night)</option>
+                    <option value="10:00_ist">10:00 IST (Daylight)</option>
+                  </select>
                 </div>
 
-                {/* Origin & Destination Selectors */}
-                <div className="grid grid-cols-1 gap-2.5">
-                  <div>
-                    <label
-                      htmlFor="origin-select"
-                      className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1"
-                    >
-                      Origin landmark
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <label htmlFor="detour-slider" className="font-medium text-slate-600 dark:text-slate-400">
+                      Max extra walk
                     </label>
-                    <select
-                      id="origin-select"
-                      value={originId}
-                      onChange={(e) => setOriginId(e.target.value)}
-                      className="w-full min-h-[42px] px-3 py-2 text-sm rounded-lg bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-white/[0.09] text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-500/70"
-                    >
-                      {filteredNodes.map((node) => (
-                        <option key={node.id} value={node.id}>
-                          {node.label.replace(/\s*\(Pilot Fixture\)|\s*\(Pilot\)/g, '')}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="destination-select"
-                      className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1"
-                    >
-                      Destination landmark
-                    </label>
-                    <select
-                      id="destination-select"
-                      value={destinationId}
-                      onChange={(e) => setDestinationId(e.target.value)}
-                      className="w-full min-h-[42px] px-3 py-2 text-sm rounded-lg bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-white/[0.09] text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-500/70"
-                    >
-                      {filteredNodes.map((node) => (
-                        <option key={node.id} value={node.id}>
-                          {node.label.replace(/\s*\(Pilot Fixture\)|\s*\(Pilot\)/g, '')}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {/* Time, Gate Schedule Fixture & Detour Allowance */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <div>
-                    <label
-                      htmlFor="depart-time-select"
-                      className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1"
-                    >
-                      Departure time (IST)
-                    </label>
-                    <select
-                      id="depart-time-select"
-                      value={departPreset}
-                      onChange={(e) =>
-                        setDepartPreset(e.target.value as '20:00_ist' | '22:30_ist' | '10:00_ist')
-                      }
-                      className="w-full min-h-[42px] px-3 py-2 text-sm rounded-lg bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-white/[0.09] text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-500/70"
-                    >
-                      <option value="20:00_ist">20:00 IST (After dark · Pilot)</option>
-                      <option value="22:30_ist">22:30 IST (Late night)</option>
-                      <option value="10:00_ist">10:00 IST (Daylight check)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="gate-preset-select"
-                      className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1"
-                    >
-                      Gate B closing schedule
-                    </label>
-                    <select
-                      id="gate-preset-select"
-                      value={gateClosingPreset}
-                      onChange={(e) => setGateClosingPreset(e.target.value as '20:15' | '20:05')}
-                      className="w-full min-h-[42px] px-3 py-2 text-sm rounded-lg bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-white/[0.09] text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-500/70"
-                    >
-                      <option value="20:15">Closes 20:15 IST (Open for Walk B)</option>
-                      <option value="20:05">Closes 20:05 IST (Blocks Walk B)</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* Detour Slider + Step-Free + Optional GPS */}
-                <div className="space-y-3 pt-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <label
-                      htmlFor="detour-slider"
-                      className="text-xs font-medium text-zinc-700 dark:text-zinc-300"
-                    >
-                      Maximum extra walk time
-                    </label>
-                    <span className="font-mono tabular-nums text-xs font-medium text-amber-700 dark:text-amber-400">
-                      +{maxExtraMinutes} min detour
+                    <span className="font-mono tabular-nums font-medium text-amber-700 dark:text-amber-400">
+                      +{maxExtraMinutes} min
                     </span>
                   </div>
                   <input
@@ -563,841 +534,829 @@ export function PlannerView({
                     onChange={(e) => setMaxExtraMinutes(Number(e.target.value))}
                     className="w-full nightwalk-slider"
                   />
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                    <label className="inline-flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={stepFreeOnly}
-                        onChange={(e) => setStepFreeOnly(e.target.checked)}
-                        className="rounded border-zinc-300 dark:border-zinc-700 accent-amber-500 focus:ring-amber-500"
-                      />
-                      Step-free segments only
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleUseGps}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-white/[0.1] text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-[#181A20] transition-colors whitespace-nowrap"
-                      >
-                        <Crosshair className="w-3.5 h-3.5" aria-hidden="true" />
-                        Use GPS (optional)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void fetchRoutes()}
-                        aria-label="Refresh route conditions"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-white/[0.1] text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-[#181A20] transition-colors whitespace-nowrap"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                        Refresh
-                      </button>
-                    </div>
-                  </div>
-                  {gpsNotice && (
-                    <p role="status" className="text-xs text-zinc-600 dark:text-zinc-400">
-                      {gpsNotice}
-                    </p>
-                  )}
                 </div>
+              </div>
 
-                {/* Custom Route Priority & Multi-Factor Safety Parameters */}
-                <div className="pt-3 border-t border-zinc-200 dark:border-white/[0.08] space-y-3">
-                  <div>
-                    <label
-                      htmlFor="route-priority-select"
-                      className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1"
-                    >
-                      Route preference &amp; discovery mode
-                    </label>
-                    <select
-                      id="route-priority-select"
-                      value={routePriority}
-                      onChange={(e) => setRoutePriority(e.target.value as RoutePriorityMode)}
-                      className="w-full min-h-[40px] px-3 py-2 text-xs font-medium rounded-lg bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-white/[0.09] text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-500/70"
-                    >
-                      <option value="safest_balanced">Safest Overall (Police + 24/7 ER + Guards + Lighting)</option>
-                      <option value="residential_guarded">Guarded Residential Societies (Best after shops close)</option>
-                      <option value="police_hospital_access">Closest Police Stations &amp; 24/7 Hospitals</option>
-                      <option value="restaurants_dining">Route with Most Restaurants &amp; Open Eateries</option>
-                      <option value="shopping_commercial">Route with Most Shopping Centers &amp; Plazas</option>
-                      <option value="hotels_hospitality">Route with Most 24/7 Hotels &amp; Staffed Lobbies</option>
-                    </select>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs text-zinc-700 dark:text-zinc-300">
-                    <label className="inline-flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={prioritizePoliceHospitals}
-                        onChange={(e) => setPrioritizePoliceHospitals(e.target.checked)}
-                        className="rounded border-zinc-300 dark:border-zinc-700 accent-amber-500"
-                      />
-                      Police &amp; 24/7 ER
-                    </label>
-                    <label className="inline-flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={prioritizeResidentialGuards}
-                        onChange={(e) => setPrioritizeResidentialGuards(e.target.checked)}
-                        className="rounded border-zinc-300 dark:border-zinc-700 accent-amber-500"
-                      />
-                      Residential guards
-                    </label>
-                    <label className="inline-flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={avoidLateNightGatherings}
-                        onChange={(e) => setAvoidLateNightGatherings(e.target.checked)}
-                        className="rounded border-zinc-300 dark:border-zinc-700 accent-amber-500"
-                      />
-                      Avoid gathering pins
-                    </label>
-                    <label className="inline-flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={includeNewsRiskFactor}
-                        onChange={(e) => setIncludeNewsRiskFactor(e.target.checked)}
-                        className="rounded border-zinc-300 dark:border-zinc-700 accent-amber-500"
-                      />
-                      News incident factor
-                    </label>
-                  </div>
-
-                  {/* Live Gemini Search Grounded Local News Factor */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                      Factor recent local news into safety score
-                    </span>
-                    <button
-                      type="button"
-                      disabled={newsLoading}
-                      onClick={() => void handleScanLocalNews()}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 disabled:opacity-50 transition-colors whitespace-nowrap"
-                    >
-                      <Newspaper className="w-3.5 h-3.5" aria-hidden="true" />
-                      {newsLoading ? 'Scanning news…' : 'Scan Local News'}
-                    </button>
-                  </div>
-
-                  {newsError && (
-                    <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
-                      {newsError}
-                    </p>
-                  )}
-
-                  {newsBrief && (
-                    <div className="rounded-xl bg-zinc-50 dark:bg-[#0B0C0F] border border-zinc-200 dark:border-white/[0.07] p-3 space-y-2 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-zinc-950 dark:text-zinc-100">
-                          News Safety Brief · {newsBrief.areaQuery}
-                        </span>
-                        <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400">
-                          -{newsBrief.riskPenalty} pts risk
-                        </span>
-                      </div>
-                      <p className="text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                        {newsBrief.summary}
-                      </p>
-                      {newsBrief.sources.length > 0 && (
-                        <div className="flex flex-wrap gap-2 pt-1">
-                          {newsBrief.sources.slice(0, 3).map((src) => (
-                            <a
-                              key={src.uri}
-                              href={src.uri}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400 hover:underline"
-                            >
-                              {src.title.slice(0, 32)}
-                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                            </a>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </>
-            ) : (
-              /* Live Chennai Google Places (New) Search */
-              <div className="space-y-3.5">
-                <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                  Search any real-world location across Chennai using Google Places (New) and compute walking directions via Google Routes API.
-                </p>
-
-                {/* Origin Autocomplete */}
-                <div className="space-y-1">
-                  <label
-                    htmlFor="live-origin-input"
-                    className="block text-xs font-medium text-zinc-500 dark:text-zinc-400"
+              {/* Collapsible Advanced Filters (keeps primary screen calm) */}
+              <div className="pt-1">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    aria-expanded={showFilters}
+                    onClick={() => setShowFilters((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white"
                   >
-                    Chennai starting point
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      id="live-origin-input"
-                      type="text"
-                      value={liveOriginPlace ? liveOriginPlace.displayName : liveOriginQuery}
-                      onChange={(e) => {
-                        setLiveOriginPlace(null);
-                        setLiveOriginQuery(e.target.value);
-                      }}
-                      placeholder="e.g. Guindy Metro Station, Anna Nagar Tower"
-                      className="flex-1 min-h-[42px] px-3 py-2 text-sm rounded-lg bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-white/[0.09] text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-500/70"
-                    />
-                    {liveOriginPlace && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLiveOriginPlace(null);
-                          setLiveOriginQuery('');
-                        }}
-                        className="px-3 text-xs font-medium rounded-lg border border-zinc-200 dark:border-white/[0.1] text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-                  {originAuto.error && (
-                    <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
-                      Place search unavailable.{' '}
-                      <button type="button" onClick={originAuto.retry} className="underline">
-                        Retry
-                      </button>
-                    </p>
-                  )}
-                  {originAuto.suggestions.length > 0 && !liveOriginPlace && (
-                    <ul
-                      aria-label="Origin suggestions"
-                      className="rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#09090B] divide-y divide-zinc-100 dark:divide-white/[0.06] max-h-44 overflow-y-auto"
-                    >
-                      {originAuto.suggestions.map((s) => {
-                        const pred = s.placePrediction;
-                        if (!pred) return null;
-                        return (
-                          <li key={pred.placeId || pred.text.text}>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const resolved = await originAuto.selectSuggestion(s);
-                                if (resolved) setLiveOriginPlace(resolved);
-                              }}
-                              className="w-full text-left px-3 py-2 text-xs text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-[#181A20]"
-                            >
-                              {pred.text.text}
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
+                    <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                    {showFilters ? 'Hide options' : 'More options (gate, step-free, GPS)'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleUseGps}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline"
+                  >
+                    <Crosshair className="w-3.5 h-3.5" aria-hidden="true" />
+                    Use GPS
+                  </button>
                 </div>
 
-                {/* Destination Autocomplete */}
-                <div className="space-y-1">
-                  <label
-                    htmlFor="live-dest-input"
-                    className="block text-xs font-medium text-zinc-500 dark:text-zinc-400"
-                  >
-                    Chennai destination
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      id="live-dest-input"
-                      type="text"
-                      value={liveDestPlace ? liveDestPlace.displayName : liveDestQuery}
-                      onChange={(e) => {
-                        setLiveDestPlace(null);
-                        setLiveDestQuery(e.target.value);
-                      }}
-                      placeholder="e.g. Adyar Depot, Velachery Bus Stand, T. Nagar"
-                      className="flex-1 min-h-[42px] px-3 py-2 text-sm rounded-lg bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-white/[0.09] text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-500/70"
-                    />
-                    {liveDestPlace && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLiveDestPlace(null);
-                          setLiveDestQuery('');
-                        }}
-                        className="px-3 text-xs font-medium rounded-lg border border-zinc-200 dark:border-white/[0.1] text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-                  {destAuto.error && (
-                    <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
-                      Place search unavailable.{' '}
-                      <button type="button" onClick={destAuto.retry} className="underline">
-                        Retry
-                      </button>
-                    </p>
-                  )}
-                  {destAuto.suggestions.length > 0 && !liveDestPlace && (
-                    <ul
-                      aria-label="Destination suggestions"
-                      className="rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#09090B] divide-y divide-zinc-100 dark:divide-white/[0.06] max-h-44 overflow-y-auto"
-                    >
-                      {destAuto.suggestions.map((s) => {
-                        const pred = s.placePrediction;
-                        if (!pred) return null;
-                        return (
-                          <li key={pred.placeId || pred.text.text}>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const resolved = await destAuto.selectSuggestion(s);
-                                if (resolved) setLiveDestPlace(resolved);
-                              }}
-                              className="w-full text-left px-3 py-2 text-xs text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-[#181A20]"
-                            >
-                              {pred.text.text}
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
-
-                {liveRouteError && (
-                  <div
-                    role="alert"
-                    className="rounded-xl border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200"
-                  >
-                    {liveRouteError}
-                  </div>
+                {gpsNotice && (
+                  <p role="status" className="text-xs text-slate-600 dark:text-slate-400 mt-2">
+                    {gpsNotice}
+                  </p>
                 )}
 
-                {liveRouteSummary && (
-                  <div className="pt-3 border-t border-zinc-200 dark:border-white/[0.08] space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-sm font-semibold text-zinc-950 dark:text-zinc-50">
-                        Google Maps Walking Route
-                      </h3>
-                      <span className="font-mono tabular-nums text-xs text-amber-700 dark:text-amber-400">
-                        {liveRouteSummary.durationMinutes} min ·{' '}
-                        {(liveRouteSummary.distanceMeters / 1000).toFixed(2)} km
-                      </span>
+                {showFilters && (
+                  <div className="mt-3 pt-3 border-t border-slate-200 dark:border-white/[0.08] space-y-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="gate-preset-select"
+                          className="block font-medium text-slate-600 dark:text-slate-400 mb-1"
+                        >
+                          Gate B closing time
+                        </label>
+                        <select
+                          id="gate-preset-select"
+                          value={gateClosingPreset}
+                          onChange={(e) => setGateClosingPreset(e.target.value as '20:15' | '20:05')}
+                          className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#0C0F14] border border-slate-200 dark:border-white/[0.09] text-slate-950 dark:text-slate-100"
+                        >
+                          <option value="20:15">20:15 IST (Open)</option>
+                          <option value="20:05">20:05 IST (Closed)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="route-priority-select"
+                          className="block font-medium text-slate-600 dark:text-slate-400 mb-1"
+                        >
+                          Corridor preference
+                        </label>
+                        <select
+                          id="route-priority-select"
+                          value={routePriority}
+                          onChange={(e) => setRoutePriority(e.target.value as RoutePriorityMode)}
+                          className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#0C0F14] border border-slate-200 dark:border-white/[0.09] text-slate-950 dark:text-slate-100"
+                        >
+                          <option value="safest_balanced">Balanced lighting &amp; patrols</option>
+                          <option value="residential_guarded">Guarded residential gates</option>
+                          <option value="police_hospital_access">Near police &amp; 24/7 hospitals</option>
+                          <option value="restaurants_dining">Open eateries along route</option>
+                          <option value="shopping_commercial">Commercial &amp; well-lit streets</option>
+                          <option value="hotels_hospitality">24/7 staffed hotels</option>
+                        </select>
+                      </div>
                     </div>
-                    <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                      Note: Open-city Chennai streets outside surveyed pilot corridors have unverified night lighting conditions.
-                    </p>
-                    {liveDestPlace && (
+
+                    <div className="grid grid-cols-2 gap-2 text-slate-700 dark:text-slate-300">
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={stepFreeOnly}
+                          onChange={(e) => setStepFreeOnly(e.target.checked)}
+                          className="rounded border-slate-300 dark:border-slate-700 accent-amber-500"
+                        />
+                        Step-free only
+                      </label>
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={prioritizePoliceHospitals}
+                          onChange={(e) => setPrioritizePoliceHospitals(e.target.checked)}
+                          className="rounded border-slate-300 dark:border-slate-700 accent-amber-500"
+                        />
+                        Show Police &amp; ER
+                      </label>
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={prioritizeResidentialGuards}
+                          onChange={(e) => setPrioritizeResidentialGuards(e.target.checked)}
+                          className="rounded border-slate-300 dark:border-slate-700 accent-amber-500"
+                        />
+                        Show Guarded gates
+                      </label>
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={avoidLateNightGatherings}
+                          onChange={(e) => setAvoidLateNightGatherings(e.target.checked)}
+                          className="rounded border-slate-300 dark:border-slate-700 accent-amber-500"
+                        />
+                        Flag gathering zones
+                      </label>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={includeNewsRiskFactor}
+                          onChange={(e) => setIncludeNewsRiskFactor(e.target.checked)}
+                          className="rounded border-slate-300 dark:border-slate-700 accent-amber-500"
+                        />
+                        Include news advisories
+                      </label>
                       <button
                         type="button"
-                        onClick={() =>
-                          onOpenRideWithContext(
-                            null,
-                            liveDestPlace.formattedAddress,
-                            liveDestPlace.position,
-                          )
-                        }
-                        className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline"
+                        disabled={newsLoading}
+                        onClick={() => void handleScanLocalNews()}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
                       >
-                        <Car className="w-3.5 h-3.5" aria-hidden="true" />
-                        Plan a ride to {liveDestPlace.displayName}
+                        <Newspaper className="w-3.5 h-3.5" aria-hidden="true" />
+                        {newsLoading ? 'Checking…' : 'Check local news'}
                       </button>
+                    </div>
+
+                    {newsError && <p className="text-rose-600 dark:text-rose-400">{newsError}</p>}
+                    {newsBrief && (
+                      <div className="rounded-lg bg-slate-50 dark:bg-[#0C0F14] border border-slate-200 dark:border-white/[0.08] p-2.5 space-y-1">
+                        <p className="font-medium text-slate-900 dark:text-slate-100">
+                          {newsBrief.areaQuery}
+                        </p>
+                        <p className="text-slate-600 dark:text-slate-400">{newsBrief.summary}</p>
+                      </div>
                     )}
                   </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {searchMode === 'transit' && (
+            <div className="space-y-3.5">
+              <div className="relative">
+                <Search
+                  className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  aria-label="Search Chennai transit stops, Metro stations, or railway entrances"
+                  value={transitQuery}
+                  onChange={(e) => setTransitQuery(e.target.value)}
+                  placeholder="Search Guindy, A1, Tambaram, Velachery…"
+                  className="w-full min-h-[40px] pl-9 pr-3 py-2 text-sm rounded-lg bg-slate-50 dark:bg-[#0C0F14] border border-slate-200 dark:border-white/[0.09] text-slate-950 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/70"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: 'Guindy', label: 'Guindy (27)' },
+                    { id: 'Tambaram', label: 'Tambaram (15)' },
+                    { id: 'Velachery', label: 'Velachery (12)' },
+                    { id: '', label: 'All Chennai (4,376)' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onClick={() => setTransitArea(item.id)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors ${
+                      transitArea === item.id
+                        ? 'bg-amber-500/12 border-amber-500/70 text-amber-800 dark:text-amber-300'
+                        : 'bg-slate-50 dark:bg-[#0C0F14] border-slate-200 dark:border-white/[0.08] text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: '', label: 'All feeds' },
+                    { id: 'cmrl', label: 'Metro' },
+                    { id: 'suburban', label: 'Suburban' },
+                    { id: 'mtc', label: 'MTC Bus' },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.label}
+                    type="button"
+                    onClick={() => setTransitFeed(f.id)}
+                    className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors ${
+                      transitFeed === f.id
+                        ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 border-transparent'
+                        : 'bg-transparent border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                Source: Reclaim Chennai / ChennaiGTFS (ODbL 1.0). Shows static station, entrance, and bus stop coordinates only — confirm footpaths and pickup bays on site.
+              </p>
+            </div>
+          )}
+
+          {searchMode === 'chennai_live' && (
+            <div className="space-y-3">
+              {!hasMapsApiKey && (
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Google Places search requires <code className="font-mono">VITE_GOOGLE_MAPS_API_KEY</code>. Use{' '}
+                  <button
+                    type="button"
+                    onClick={() => setSearchMode('transit')}
+                    className="underline font-medium text-amber-700 dark:text-amber-400"
+                  >
+                    Chennai Transit
+                  </button>{' '}
+                  for offline stop search across 4,376 Chennai locations.
+                </p>
+              )}
+
+              <div className="space-y-1">
+                <label htmlFor="live-origin-input" className="block text-xs font-medium text-slate-600 dark:text-slate-400">
+                  Starting point
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="live-origin-input"
+                    type="text"
+                    value={liveOriginPlace ? liveOriginPlace.displayName : liveOriginQuery}
+                    onChange={(e) => {
+                      setLiveOriginPlace(null);
+                      setLiveOriginQuery(e.target.value);
+                    }}
+                    placeholder="e.g. Guindy Metro Station"
+                    className="flex-1 min-h-[40px] px-3 py-2 text-sm rounded-lg bg-slate-50 dark:bg-[#0C0F14] border border-slate-200 dark:border-white/[0.09] text-slate-950 dark:text-slate-100"
+                  />
+                  {liveOriginPlace && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLiveOriginPlace(null);
+                        setLiveOriginQuery('');
+                      }}
+                      className="px-3 text-xs rounded-lg border border-slate-200 dark:border-white/[0.1]"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                {originAuto.error && (
+                  <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+                    Place search unavailable.
+                  </p>
+                )}
+                {originAuto.suggestions.length > 0 && !liveOriginPlace && (
+                  <ul className="rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#0C0F14] divide-y divide-slate-100 dark:divide-white/[0.06] max-h-40 overflow-y-auto">
+                    {originAuto.suggestions.map((s) => {
+                      const pred = s.placePrediction;
+                      if (!pred) return null;
+                      return (
+                        <li key={pred.placeId || pred.text.text}>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const resolved = await originAuto.selectSuggestion(s);
+                              if (resolved) setLiveOriginPlace(resolved);
+                            }}
+                            className="w-full text-left px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-[#1B222D]"
+                          >
+                            {pred.text.text}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="live-dest-input" className="block text-xs font-medium text-slate-600 dark:text-slate-400">
+                  Destination
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="live-dest-input"
+                    type="text"
+                    value={liveDestPlace ? liveDestPlace.displayName : liveDestQuery}
+                    onChange={(e) => {
+                      setLiveDestPlace(null);
+                      setLiveDestQuery(e.target.value);
+                    }}
+                    placeholder="e.g. Adyar Depot"
+                    className="flex-1 min-h-[40px] px-3 py-2 text-sm rounded-lg bg-slate-50 dark:bg-[#0C0F14] border border-slate-200 dark:border-white/[0.09] text-slate-950 dark:text-slate-100"
+                  />
+                  {liveDestPlace && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLiveDestPlace(null);
+                        setLiveDestQuery('');
+                      }}
+                      className="px-3 text-xs rounded-lg border border-slate-200 dark:border-white/[0.1]"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                {destAuto.suggestions.length > 0 && !liveDestPlace && (
+                  <ul className="rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#0C0F14] divide-y divide-slate-100 dark:divide-white/[0.06] max-h-40 overflow-y-auto">
+                    {destAuto.suggestions.map((s) => {
+                      const pred = s.placePrediction;
+                      if (!pred) return null;
+                      return (
+                        <li key={pred.placeId || pred.text.text}>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const resolved = await destAuto.selectSuggestion(s);
+                              if (resolved) setLiveDestPlace(resolved);
+                            }}
+                            className="w-full text-left px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-[#1B222D]"
+                          >
+                            {pred.text.text}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+
+              {liveRouteError && <p className="text-xs text-amber-700 dark:text-amber-300">{liveRouteError}</p>}
+              {liveRouteSummary && (
+                <div className="pt-3 border-t border-slate-200 dark:border-white/[0.08] space-y-2 text-xs">
+                  <div className="flex items-center justify-between font-medium">
+                    <span>Google Walking Route</span>
+                    <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                      {liveRouteSummary.durationMinutes} min · {(liveRouteSummary.distanceMeters / 1000).toFixed(2)} km
+                    </span>
+                  </div>
+                  {liveDestPlace && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenRideWithContext(null, liveDestPlace.formattedAddress, liveDestPlace.position)
+                      }
+                      className="inline-flex items-center gap-1.5 font-medium text-amber-700 dark:text-amber-400 hover:underline"
+                    >
+                      <Car className="w-3.5 h-3.5" aria-hidden="true" />
+                      Plan ride to {liveDestPlace.displayName}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* Results Panel: Night Walks OR Chennai Transit Stops */}
+        {searchMode === 'surveyed' && (
+          <section
+            aria-label="Route comparison results"
+            aria-live="polite"
+            className="bg-white dark:bg-[#131820] border border-slate-200 dark:border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex items-baseline justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] pb-3">
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-950 dark:text-slate-50">
+                  Route Options
+                </h2>
+                {routeResult && (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {routeResult.departAtIst} ·{' '}
+                    {routeResult.afterDarkWindow ? 'After-dark check active' : 'Daylight window'}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={onOpenHelp}
+                className="text-xs font-medium text-rose-700 dark:text-rose-400 hover:underline whitespace-nowrap"
+              >
+                Help contacts
+              </button>
+            </div>
+
+            {isLoadingRoutes && (
+              <div className="space-y-3">
+                <div className="h-20 rounded-xl bg-slate-100 dark:bg-white/[0.04] animate-pulse" />
+                <div className="h-20 rounded-xl bg-slate-100 dark:bg-white/[0.04] animate-pulse" />
+              </div>
+            )}
+
+            {!isLoadingRoutes && routeError && (
+              <div role="alert" className="rounded-xl border border-rose-300 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 p-3.5 text-xs text-rose-800 dark:text-rose-200 space-y-2">
+                <p>{routeError}</p>
+                <button type="button" onClick={() => void fetchRoutes()} className="font-semibold underline">
+                  Try again
+                </button>
+              </div>
+            )}
+
+            {!isLoadingRoutes && routeResult && routeResult.noRouteReason && (
+              <div className="rounded-xl border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-4 space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <ShieldAlert className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold text-amber-950 dark:text-amber-100">
+                      No direct surveyed walk available
+                    </p>
+                    <p className="text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+                      {routeResult.noRouteReason}
+                    </p>
+                  </div>
+                </div>
+                {nearestPickup && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenRideWithContext(
+                        nearestPickup,
+                        destinationNode ? cleanNodeLabel(destinationNode.label) : 'Destination',
+                        destinationNode?.position ?? null,
+                      )
+                    }
+                    className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-amber-400 transition-colors"
+                  >
+                    Walk {routeResult.reachablePickups[0].walkMinutes} min to Pickup Bay
+                  </button>
                 )}
               </div>
             )}
-          </section>
 
-          {/* Surveyed Route Comparison Results (Flat hairline list — zero card-within-card noise) */}
-          {searchMode === 'surveyed' && (
-            <section
-              aria-label="Route comparison results"
-              aria-live="polite"
-              className="flex-1 bg-white dark:bg-[#111216] border border-zinc-200 dark:border-white/[0.08] rounded-2xl p-5 space-y-4"
-            >
-              <div className="flex items-baseline justify-between gap-2 border-b border-zinc-200 dark:border-white/[0.08] pb-3">
-                <div>
-                  <h2 className="font-display text-base font-semibold text-zinc-950 dark:text-zinc-50">
-                    Route Options
-                  </h2>
-                  {routeResult && (
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 font-mono tabular-nums">
-                      {routeResult.departAtIst} · Rev {routeResult.graphRevision}.{routeResult.conditionRevision} ·{' '}
-                      {routeResult.afterDarkWindow ? 'After-dark lighting check active' : 'Daylight window'}
-                    </p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={onOpenHelp}
-                  className="text-xs font-medium text-rose-700 dark:text-rose-400 hover:underline whitespace-nowrap"
-                >
-                  Help contacts
-                </button>
+            {!isLoadingRoutes && routeResult && routeResult.excludedReasons.length > 0 && (
+              <div className="pb-3 border-b border-slate-200 dark:border-white/[0.08] text-xs space-y-1">
+                <p className="font-medium text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
+                  Gate closures at arrival
+                </p>
+                {routeResult.excludedReasons.map((reason) => (
+                  <p key={reason} className="text-slate-600 dark:text-slate-400">
+                    {reason}
+                  </p>
+                ))}
               </div>
+            )}
 
-              {isLoadingRoutes && (
-                <div className="space-y-3" aria-label="Loading route comparison">
-                  <div className="h-24 rounded-xl bg-zinc-100 dark:bg-white/[0.04] animate-pulse" />
-                  <div className="h-24 rounded-xl bg-zinc-100 dark:bg-white/[0.04] animate-pulse" />
-                </div>
-              )}
+            {!isLoadingRoutes && routeResult && routeResult.options.length > 0 && (
+              <div className="divide-y divide-slate-200 dark:divide-white/[0.07]" data-testid="route-options-list">
+                {routeResult.options.map((opt) => {
+                  const isSelected = opt.optionId === selectedOptionId;
+                  const isExpanded = opt.optionId === expandedItineraryId;
+                  const affected = Number(opt.affectedMetres);
+                  const unknown = Number(opt.unknownMetres);
 
-              {!isLoadingRoutes && routeError && (
-                <div
-                  role="alert"
-                  className="rounded-xl border border-rose-300 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 p-4 text-sm text-rose-800 dark:text-rose-200 space-y-2"
-                >
-                  <p>{routeError}</p>
-                  <button
-                    type="button"
-                    onClick={() => void fetchRoutes()}
-                    className="text-xs font-semibold underline"
-                  >
-                    Try again
-                  </button>
-                </div>
-              )}
-
-              {!isLoadingRoutes && routeResult && routeResult.noRouteReason && (
-                <div className="rounded-xl border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-4 space-y-3">
-                  <div className="flex items-start gap-2.5">
-                    <ShieldAlert
-                      className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5"
-                      aria-hidden="true"
-                    />
-                    <div className="space-y-1">
-                      <p className="text-sm font-semibold text-amber-950 dark:text-amber-100">
-                        No direct surveyed walk available
-                      </p>
-                      <p className="text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
-                        {routeResult.noRouteReason}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {nearestPickup && (
+                  return (
+                    <article
+                      key={opt.optionId}
+                      data-testid="route-option-card"
+                      className={`first:pt-0 py-3.5 last:pb-0 transition-colors ${
+                        isSelected ? 'bg-amber-50/70 dark:bg-amber-500/[0.06] -mx-3 px-3 rounded-xl' : ''
+                      }`}
+                    >
                       <button
                         type="button"
-                        onClick={() =>
-                          onOpenRideWithContext(
-                            nearestPickup,
-                            destinationNode?.label ?? 'Destination',
-                            destinationNode?.position ?? null,
-                          )
-                        }
-                        className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-zinc-950 dark:bg-amber-500 text-white dark:text-zinc-950 hover:bg-zinc-800 dark:hover:bg-amber-400 transition-colors"
+                        onClick={() => {
+                          setSelectedOptionId(opt.optionId);
+                          setExpandedItineraryId(opt.optionId);
+                        }}
+                        aria-pressed={isSelected}
+                        className="w-full text-left py-1 space-y-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 rounded-lg"
                       >
-                        Walk {routeResult.reachablePickups[0].walkMinutes} min to Pickup Bay
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <h3 className="font-display text-sm font-semibold text-slate-950 dark:text-slate-50">
+                              {opt.title}
+                            </h3>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                              {opt.subtitle}
+                            </p>
+                          </div>
+                          <span className="font-display tabular-nums text-base font-semibold text-slate-950 dark:text-slate-50 whitespace-nowrap shrink-0">
+                            {opt.durationMinutes} min
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                          <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                            {Number(opt.distanceMetres).toFixed(0)} m
+                          </span>
+                          <span
+                            className={
+                              affected > 0
+                                ? 'text-amber-700 dark:text-amber-400 font-medium'
+                                : 'text-emerald-700 dark:text-emerald-400 font-medium'
+                            }
+                          >
+                            {affected > 0 ? `${affected.toFixed(0)} m active notice` : 'Clear path'}
+                          </span>
+                          {unknown > 0 && (
+                            <span className="text-slate-600 dark:text-slate-400">
+                              {unknown.toFixed(0)} m unchecked
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                          {opt.explanation}
+                        </p>
+
+                        {opt.tradeOffWarning && (
+                          <p className="text-xs text-amber-800 dark:text-amber-300 flex items-start gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                            <span>{opt.tradeOffWarning}</span>
+                          </p>
+                        )}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={onOpenHelp}
-                      className="px-3.5 py-2 text-xs font-medium rounded-lg border border-amber-400 dark:border-amber-500/40 text-amber-950 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/15"
-                    >
-                      Open Help Directory
-                    </button>
-                  </div>
-                </div>
-              )}
 
-              {/* Excluded Paths Explanation */}
-              {!isLoadingRoutes && routeResult && routeResult.excludedReasons.length > 0 && (
-                <div className="py-2.5 border-b border-zinc-200 dark:border-white/[0.08] text-xs text-zinc-700 dark:text-zinc-300 space-y-1">
-                  <p className="font-medium text-zinc-950 dark:text-zinc-100 flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
-                    Schedule exclusions applied
-                  </p>
-                  {routeResult.excludedReasons.map((reason) => (
-                    <p key={reason} className="text-zinc-600 dark:text-zinc-400">
-                      {reason}
-                    </p>
-                  ))}
-                </div>
-              )}
-
-              {/* Route Option Rows (Clean surface selection, no nested bordered clutter) */}
-              {!isLoadingRoutes && routeResult && routeResult.options.length > 0 && (
-                <div className="divide-y divide-zinc-200 dark:divide-white/[0.07]" data-testid="route-options-list">
-                  {routeResult.options.map((opt) => {
-                    const isSelected = opt.optionId === selectedOptionId;
-                    const isExpanded = opt.optionId === expandedItineraryId;
-                    const hasNotice = Number(opt.affectedMetres) > 0;
-                    const hasUnknown = Number(opt.unknownMetres) > 0;
-
-                    return (
-                      <article
-                        key={opt.optionId}
-                        data-testid="route-option-card"
-                        className={`first:pt-0 py-3.5 last:pb-0 transition-colors ${
-                          isSelected
-                            ? 'bg-amber-50/60 dark:bg-amber-500/[0.06] -mx-3 px-3 rounded-xl'
-                            : ''
-                        }`}
-                      >
+                      <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
                         <button
                           type="button"
-                          onClick={() => {
-                            setSelectedOptionId(opt.optionId);
-                            setExpandedItineraryId(opt.optionId);
-                          }}
-                          aria-pressed={isSelected}
-                          className="w-full text-left py-1 space-y-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 rounded-lg"
+                          aria-expanded={isExpanded}
+                          onClick={() => setExpandedItineraryId(isExpanded ? null : opt.optionId)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline"
                         >
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <h3 className="font-display text-sm font-semibold text-zinc-950 dark:text-zinc-50">
-                                {opt.title}
-                              </h3>
-                              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                                {opt.subtitle}
-                              </p>
-                            </div>
-                            <div className="text-right shrink-0">
-                              <span className="font-display tabular-nums text-base font-semibold text-zinc-950 dark:text-zinc-50 whitespace-nowrap block">
-                                {opt.durationMinutes} min
-                              </span>
-                              {opt.safetyBreakdown && (
-                                <span
-                                  className={`font-mono tabular-nums text-[11px] font-semibold ${
-                                    Number(opt.safetyBreakdown.overallScore) >= 75
-                                      ? 'text-emerald-700 dark:text-emerald-400'
-                                      : Number(opt.safetyBreakdown.overallScore) >= 55
-                                        ? 'text-amber-700 dark:text-amber-400'
-                                        : 'text-rose-700 dark:text-rose-400'
-                                  }`}
-                                >
-                                  Safety {opt.safetyBreakdown.overallScore}/100
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Unboxed tabular metadata strip */}
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-mono tabular-nums text-zinc-600 dark:text-zinc-400">
-                            <span>{Number(opt.distanceMetres).toFixed(0)} m</span>
-                            <span aria-hidden="true">·</span>
-                            <span
-                              className={
-                                hasNotice
-                                  ? 'text-amber-700 dark:text-amber-400 font-medium'
-                                  : 'text-emerald-700 dark:text-emerald-400 font-medium'
-                              }
-                            >
-                              {hasNotice
-                                ? `${Number(opt.affectedMetres).toFixed(0)} m notice`
-                                : '0 m notice'}
-                            </span>
-                            {opt.safetyBreakdown && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span>Police {opt.safetyBreakdown.nearestPoliceMetres} m</span>
-                                <span aria-hidden="true">·</span>
-                                <span>24/7 ER {opt.safetyBreakdown.nearestHospitalMetres} m</span>
-                                <span aria-hidden="true">·</span>
-                                <span>{opt.safetyBreakdown.residentialGuardsCount} guarded gates</span>
-                              </>
-                            )}
-                          </div>
-
-                          {/* Live Ratings, Amenities & Risk Highlights */}
-                          {opt.safetyBreakdown && (
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-600 dark:text-zinc-400">
-                              {opt.safetyBreakdown.communityRatingAvg && (
-                                <span className="inline-flex items-center gap-1 font-mono tabular-nums text-amber-700 dark:text-amber-400">
-                                  <Star className="w-3 h-3 fill-current" aria-hidden="true" />
-                                  {opt.safetyBreakdown.communityRatingAvg} ({opt.safetyBreakdown.communityRatingCount})
-                                </span>
-                              )}
-                              <span>
-                                {opt.safetyBreakdown.restaurantsCount} eateries · {opt.safetyBreakdown.shoppingCentersCount} shops · {opt.safetyBreakdown.hotelsCount} hotels
-                              </span>
-                              {opt.safetyBreakdown.gatheringRiskSegments > 0 && (
-                                <span className="text-rose-600 dark:text-rose-400 font-medium">
-                                  Gathering alert nearby
-                                </span>
-                              )}
-                            </div>
-                          )}
-
-                          <p className="text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed">
-                            {opt.explanation}
-                          </p>
-
-                          {opt.tradeOffWarning && (
-                            <p className="text-xs text-amber-800 dark:text-amber-300 flex items-start gap-1.5 pt-0.5">
-                              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
-                              <span>{opt.tradeOffWarning}</span>
-                            </p>
+                          {isExpanded ? (
+                            <>
+                              <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                              Hide directions
+                            </>
+                          ) : (
+                            <>
+                              <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                              Read directions ({opt.steps.length})
+                            </>
                           )}
                         </button>
 
-                        {/* Action Row: Itinerary + Start Live SafeWalk */}
-                        <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            aria-expanded={isExpanded}
-                            onClick={() =>
-                              setExpandedItineraryId(isExpanded ? null : opt.optionId)
-                            }
-                            className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline"
-                          >
-                            {isExpanded ? (
-                              <>
-                                <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-                                Hide step-by-step itinerary
-                              </>
-                            ) : (
-                              <>
-                                <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                                Read step-by-step itinerary ({opt.steps.length} segments)
-                              </>
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onStartSafeWalk({
-                                originLabel: originNode?.label ?? 'Origin',
-                                destinationLabel: destinationNode?.label ?? 'Destination',
-                                zoneId: originNode?.zoneId ?? 'potheri-pilot',
-                                routeGeometry: opt.geometry,
-                              })
-                            }
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg bg-zinc-950 dark:bg-amber-500 text-white dark:text-zinc-950 hover:bg-zinc-800 dark:hover:bg-amber-400 transition-colors whitespace-nowrap"
-                          >
-                            <Radio className="w-3 h-3" aria-hidden="true" />
-                            Start Live SafeWalk
-                          </button>
-                        </div>
-
-                        <div>
-                          {isExpanded && (
-                            <ol className="mt-3 space-y-2.5 border-t border-zinc-200/80 dark:border-white/[0.06] pt-3">
-                              {opt.steps.map((step, i) => (
-                                <li key={step.edgeId} className="text-xs space-y-1">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="font-medium text-zinc-900 dark:text-zinc-100">
-                                      {i + 1}. {step.segmentLabel}
-                                    </span>
-                                    <span className="font-mono tabular-nums text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
-                                      {step.segmentId} · {step.travelMinutes} min · {Number(step.metres).toFixed(0)} m
-                                    </span>
-                                  </div>
-                                  <div className="flex flex-wrap items-center justify-between gap-2 text-zinc-600 dark:text-zinc-400">
-                                    <span>
-                                      {step.coverageStatus === 'limited_info'
-                                        ? 'Limited recent check'
-                                        : 'Verified'}{' '}
-                                      · {step.accessibility.replace('_', ' ')}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => onOpenReportForSegment(step.segmentId)}
-                                      className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 hover:underline"
-                                    >
-                                      <Flag className="w-3 h-3" aria-hidden="true" />
-                                      Report segment
-                                    </button>
-                                  </div>
-                                  {step.activeNotices.map((n) => (
-                                    <p
-                                      key={n.noticeId}
-                                      className="text-amber-700 dark:text-amber-400 font-medium"
-                                    >
-                                      {formatCategory(n.category)}: {n.summary}
-                                    </p>
-                                  ))}
-                                </li>
-                              ))}
-                            </ol>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Third Option: Walk to Verified Pickup Bay + Ride Handoff */}
-              {!isLoadingRoutes && routeResult && routeResult.reachablePickups.length > 0 && (
-                <div className="pt-4 border-t border-zinc-200 dark:border-white/[0.08] space-y-2.5">
-                  <h3 className="text-xs font-medium text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
-                    <Car className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
-                    Ride option from reachable pickup bay
-                  </h3>
-                  {routeResult.reachablePickups.map((item) => (
-                    <div
-                      key={item.pickup.id}
-                      className="flex items-center justify-between gap-3 pt-1"
-                    >
-                      <div className="space-y-0.5">
-                        <p className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
-                          {item.pickup.label}
-                        </p>
-                        <p className="text-xs font-mono tabular-nums text-zinc-600 dark:text-zinc-400">
-                          {item.walkMinutes} min walk ({Number(item.walkMetres).toFixed(0)} m) ·{' '}
-                          {item.pickup.permittedVehicles.join(' / ')} ·{' '}
-                          {item.permittedNow ? 'Open at arrival' : 'Closed at arrival'}
-                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onStartSafeWalk({
+                              originLabel: originNode ? cleanNodeLabel(originNode.label) : 'Origin',
+                              destinationLabel: destinationNode
+                                ? cleanNodeLabel(destinationNode.label)
+                                : 'Destination',
+                              zoneId: originNode?.zoneId ?? 'potheri-pilot',
+                              routeGeometry: opt.geometry,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-amber-400 transition-colors whitespace-nowrap"
+                        >
+                          <Radio className="w-3 h-3" aria-hidden="true" />
+                          Start SafeWalk
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenRideWithContext(
-                            item.pickup,
-                            destinationNode?.label ?? 'Destination',
-                            destinationNode?.position ?? null,
-                          )
-                        }
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-zinc-950 dark:bg-amber-500 text-white dark:text-zinc-950 hover:bg-zinc-800 dark:hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0"
-                      >
-                        Plan Ride
-                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
 
-              {/* Vicinity Alerts & Emergency Marketplace Quick Strip */}
-              {graph && (graph.incidentPins?.length ?? 0) > 0 && (
-                <div className="pt-4 border-t border-zinc-200 dark:border-white/[0.08] space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-medium text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
-                      <Shield className="w-3.5 h-3.5 text-rose-500" aria-hidden="true" />
-                      Geo-pinned vicinity alerts &amp; gathering zones
-                    </h3>
+                      {isExpanded && (
+                        <ol className="mt-3 space-y-2 border-t border-slate-200/80 dark:border-white/[0.06] pt-3">
+                          {opt.steps.map((step, i) => (
+                            <li key={step.edgeId} className="text-xs space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-medium text-slate-900 dark:text-slate-100">
+                                  {i + 1}. {step.segmentLabel}
+                                </span>
+                                <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                  {step.travelMinutes} min · {Number(step.metres).toFixed(0)} m
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-slate-600 dark:text-slate-400">
+                                <span>
+                                  {step.coverageStatus === 'limited_info' ? 'Unchecked section' : 'Checked'} ·{' '}
+                                  {step.accessibility.replace('_', ' ')}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenReportForSegment(step.segmentId)}
+                                  className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 hover:underline"
+                                >
+                                  <Flag className="w-3 h-3" aria-hidden="true" />
+                                  Report
+                                </button>
+                              </div>
+                              {step.activeNotices.map((n) => (
+                                <p key={n.noticeId} className="text-amber-700 dark:text-amber-400 font-medium">
+                                  {formatCategory(n.category)}: {n.summary}
+                                </p>
+                              ))}
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Reachable Pickup Bay */}
+            {!isLoadingRoutes && routeResult && routeResult.reachablePickups.length > 0 && (
+              <div className="pt-3.5 border-t border-slate-200 dark:border-white/[0.08] space-y-2">
+                <h3 className="text-xs font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                  <Car className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
+                  Pickup bay option
+                </h3>
+                {routeResult.reachablePickups.map((item) => (
+                  <div key={item.pickup.id} className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium text-slate-950 dark:text-slate-50">
+                        {item.pickup.label}
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400">
+                        {item.walkMinutes} min walk · {item.pickup.permittedVehicles.join(' / ')} ·{' '}
+                        {item.permittedNow ? 'Open at arrival' : 'Closed at arrival'}
+                      </p>
+                    </div>
                     <button
                       type="button"
-                      onClick={onOpenResponseMarketplace}
-                      className="text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline whitespace-nowrap"
+                      onClick={() =>
+                        onOpenRideWithContext(
+                          item.pickup,
+                          destinationNode ? cleanNodeLabel(destinationNode.label) : 'Destination',
+                          destinationNode?.position ?? null,
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0"
                     >
-                      Response Marketplace →
+                      Plan Ride
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </div>
-                  <div className="divide-y divide-zinc-200/70 dark:divide-white/[0.06]">
-                    {graph.incidentPins
-                      .filter((p) => !originNode || p.zoneId === originNode.zoneId)
-                      .slice(0, 3)
-                      .map((pin) => (
-                        <div key={pin.pinId} className="py-2 first:pt-0 last:pb-0 space-y-0.5">
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="font-medium text-zinc-900 dark:text-zinc-100">
-                              {pin.title}
-                            </span>
-                            <span className="font-mono text-[11px] text-rose-600 dark:text-rose-400 whitespace-nowrap">
-                              {pin.activeHoursNote}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                            {pin.description}
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {searchMode === 'transit' && (
+          <section
+            aria-label="Chennai transit directory results"
+            aria-live="polite"
+            className="bg-white dark:bg-[#131820] border border-slate-200 dark:border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-3"
+          >
+            <div className="flex items-baseline justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] pb-3">
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-950 dark:text-slate-50">
+                  Chennai Transit Stops
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {transitArea ? `${transitArea} pilot shortlist` : 'All Chennai directory'}
+                  {transitResults.length > 0 ? ` · ${transitResults.length}${transitHasMore ? '+' : ''} shown` : ''}
+                </p>
+              </div>
+              {transitArea && PILOT_AREA_TO_PRESET[transitArea] && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const preset = PILOT_AREA_TO_PRESET[transitArea];
+                    setOriginId(preset.originId);
+                    setDestinationId(preset.destinationId);
+                    setSelectedTransitPlace(null);
+                    setSearchMode('surveyed');
+                  }}
+                  className="text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline whitespace-nowrap"
+                >
+                  Open {transitArea} walks
+                </button>
+              )}
+            </div>
+
+            {transitLoading && (
+              <div className="space-y-2">
+                <div className="h-14 rounded-xl bg-slate-100 dark:bg-white/[0.04] animate-pulse" />
+                <div className="h-14 rounded-xl bg-slate-100 dark:bg-white/[0.04] animate-pulse" />
+              </div>
+            )}
+
+            {!transitLoading && transitError && (
+              <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+                {transitError}
+              </p>
+            )}
+
+            {!transitLoading && !transitError && !transitArea && transitQuery.trim().length < 2 && (
+              <p className="text-xs text-slate-600 dark:text-slate-400 py-4">
+                Enter at least 2 characters to search across all 4,376 Chennai stations, entrances, and bus stops.
+              </p>
+            )}
+
+            {!transitLoading && !transitError && transitResults.length === 0 && (transitArea || transitQuery.trim().length >= 2) && (
+              <p className="text-xs text-slate-600 dark:text-slate-400 py-4">
+                No matching stops found. Try another station name or switch feed filters.
+              </p>
+            )}
+
+            {!transitLoading && transitResults.length > 0 && (
+              <ul className="divide-y divide-slate-200 dark:divide-white/[0.07] max-h-[460px] overflow-y-auto pr-1">
+                {transitResults.map((place) => {
+                  const selected = selectedTransitPlace?.id === place.id;
+                  return (
+                    <li key={place.id}>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTransitPlace(place)}
+                        className={`w-full text-left py-2.5 px-2.5 rounded-lg transition-colors flex items-start justify-between gap-3 ${
+                          selected
+                            ? 'bg-amber-50/80 dark:bg-amber-500/[0.08]'
+                            : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'
+                        }`}
+                      >
+                        <div className="space-y-0.5 min-w-0">
+                          <p className="text-sm font-medium text-slate-950 dark:text-slate-50 truncate">
+                            {place.name}
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {place.feed.toUpperCase()} · {place.kind.replace('_', ' ')}
+                            {place.code ? ` · ${place.code}` : ''}
+                            {place.description ? ` · ${place.description}` : ''}
                           </p>
                         </div>
-                      ))}
-                  </div>
-                </div>
-              )}
+                        <div className="text-right shrink-0 space-y-0.5">
+                          {place.metresFromReferenceStation !== null && (
+                            <span className="font-mono tabular-nums text-xs text-amber-700 dark:text-amber-400 block">
+                              {Math.round(place.metresFromReferenceStation)} m
+                            </span>
+                          )}
+                          <Train className="w-3.5 h-3.5 text-slate-400 ml-auto" aria-hidden="true" />
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
 
-              {/* Partial search indicator */}
-              {routeResult?.partialResult && (
-                <p className="text-xs text-amber-700 dark:text-amber-400">
-                  Search expansion budget ({routeResult.maxExpansions}) reached — partial results shown.
-                </p>
-              )}
-            </section>
-          )}
-        </div>
-
-        {/* Right Column: Interactive Google Map / Accessible Text Itinerary */}
-        <div className="lg:col-span-7 flex flex-col gap-3 lg:sticky lg:top-20 lg:h-[calc(100vh-7.5rem)]">
-          <div className="flex-1 min-h-[380px] lg:min-h-0">
-            <CampusMap
-              graph={graph}
-              activeNotices={activeNotices}
-              routeOptions={searchMode === 'surveyed' ? routeResult?.options ?? [] : []}
-              selectedOptionId={selectedOptionId}
-              originNode={originNode}
-              destinationNode={destinationNode}
-              selectedPickup={nearestPickup}
-              liveGoogleOrigin={
-                searchMode === 'chennai_live' && liveOriginPlace
-                  ? { label: liveOriginPlace.displayName, position: liveOriginPlace.position }
-                  : null
-              }
-              liveGoogleDestination={
-                searchMode === 'chennai_live' && liveDestPlace
-                  ? { label: liveDestPlace.displayName, position: liveDestPlace.position }
-                  : null
-              }
-              onLiveRouteComputed={handleLiveRouteResult}
-              theme={theme}
-              textOnlyMode={textOnlyMode}
-              onToggleTextOnly={onToggleTextOnly}
-              hasApiKey={hasMapsApiKey}
-              onSelectSegmentForReport={onOpenReportForSegment}
-              showEmergencyAnchors={prioritizePoliceHospitals}
-              showResidentialGuards={prioritizeResidentialGuards}
-              showIncidentPins={avoidLateNightGatherings}
-            />
-          </div>
-
-          {/* Coverage & Synthetic Pilot Transparency Footer */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-zinc-500 dark:text-zinc-400">
-            <span className="inline-flex items-center gap-1.5">
-              <Compass className="w-3.5 h-3.5" aria-hidden="true" />
-              Surveyed pilot corridors use synthetic fixture data for verification · Live search uses Google Places (New)
-            </span>
-            <a
-              href="https://cloud.google.com/maps-platform/terms?utm_campaign=gmp_mcp_codeassist_v1_aistudio"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 hover:underline"
-            >
-              Google Maps Terms
-              <ExternalLink className="w-3 h-3" aria-hidden="true" />
-            </a>
-          </div>
-        </div>
+            {selectedTransitPlace && (
+              <div className="pt-3 border-t border-slate-200 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-slate-600 dark:text-slate-400 truncate">
+                  Selected: <strong className="text-slate-950 dark:text-slate-100">{selectedTransitPlace.name}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pickups = graph?.pickupPoints ?? [];
+                    let closestPickup: PickupPoint | null = null;
+                    let bestDist = Infinity;
+                    for (const bay of pickups) {
+                      const dLat = bay.position.lat - selectedTransitPlace.lat;
+                      const dLng = bay.position.lng - selectedTransitPlace.lng;
+                      const d2 = dLat * dLat + dLng * dLng;
+                      if (d2 < bestDist) {
+                        bestDist = d2;
+                        closestPickup = bay;
+                      }
+                    }
+                    onOpenRideWithContext(
+                      closestPickup,
+                      selectedTransitPlace.name,
+                      { lat: selectedTransitPlace.lat, lng: selectedTransitPlace.lng },
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-amber-400 transition-colors whitespace-nowrap"
+                >
+                  <Car className="w-3.5 h-3.5" aria-hidden="true" />
+                  Plan Ride
+                </button>
+              </div>
+            )}
+          </section>
+        )}
       </div>
 
-      {/* Signature Redesigned Features Bento Showcase */}
-      <FeaturesShowcase
-        activeNoticeCount={activeNotices.length}
-        conditionRevision={conditionRevision}
-        onTryPotheriComparison={() => {
-          setSearchMode('surveyed');
-          setOriginId('node-S');
-          setDestinationId('node-D');
-          setDepartPreset('20:00_ist');
-          setGateClosingPreset('20:15');
-          setMaxExtraMinutes(3);
-          scrollToPlanner();
-        }}
-        onTryGateClosureCheck={() => {
-          setSearchMode('surveyed');
-          setOriginId('node-S');
-          setDestinationId('node-D');
-          setDepartPreset('20:00_ist');
-          setGateClosingPreset('20:05');
-          setMaxExtraMinutes(3);
-          scrollToPlanner();
-        }}
-        onOpenRide={() =>
-          onOpenRideWithContext(
-            nearestPickup,
-            destinationNode?.label ?? 'Destination',
-            destinationNode?.position ?? null,
-          )
-        }
-        onOpenReport={onOpenReport}
-        onOpenModerate={onOpenModerate}
-        onOpenHelp={onOpenHelp}
-        onToggleTextOnly={() => {
-          onToggleTextOnly();
-          scrollToPlanner();
-        }}
-      />
+      {/* Right Column: Interactive Map or Written Directions */}
+      <div className="lg:col-span-7 flex flex-col gap-2.5 lg:sticky lg:top-20 lg:h-[calc(100vh-7rem)]">
+        <div className="flex-1 min-h-[380px] lg:min-h-0">
+          <CampusMap
+            graph={graph}
+            activeNotices={activeNotices}
+            routeOptions={searchMode === 'surveyed' ? routeResult?.options ?? [] : []}
+            selectedOptionId={selectedOptionId}
+            originNode={originNode}
+            destinationNode={destinationNode}
+            selectedPickup={nearestPickup}
+            liveGoogleOrigin={
+              searchMode === 'chennai_live' && liveOriginPlace
+                ? { label: liveOriginPlace.displayName, position: liveOriginPlace.position }
+                : null
+            }
+            liveGoogleDestination={
+              searchMode === 'chennai_live' && liveDestPlace
+                ? { label: liveDestPlace.displayName, position: liveDestPlace.position }
+                : null
+            }
+            selectedTransitPlace={searchMode === 'transit' ? selectedTransitPlace : null}
+            onLiveRouteComputed={handleLiveRouteResult}
+            theme={theme}
+            textOnlyMode={textOnlyMode}
+            onToggleTextOnly={onToggleTextOnly}
+            hasApiKey={hasMapsApiKey}
+            onSelectSegmentForReport={onOpenReportForSegment}
+            showEmergencyAnchors={prioritizePoliceHospitals}
+            showResidentialGuards={prioritizeResidentialGuards}
+            showIncidentPins={avoidLateNightGatherings}
+          />
+        </div>
+      </div>
     </div>
   );
 }

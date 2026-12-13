@@ -11,6 +11,7 @@ import {
 import { AlertTriangle, MapPin, Navigation } from 'lucide-react';
 import { CHENNAI_DEFAULT_CENTER } from '../domain/fixtures';
 import { formatCategory } from '../domain/routing';
+import type { TransitPlace } from '../lib/api';
 import type {
   CorridorNotice,
   GraphNode,
@@ -37,6 +38,7 @@ interface CampusMapProps {
   selectedPickup?: PickupPoint | null;
   liveGoogleOrigin?: { label: string; position: LatLng } | null;
   liveGoogleDestination?: { label: string; position: LatLng } | null;
+  selectedTransitPlace?: TransitPlace | null;
   onLiveRouteComputed?: (summary: LiveGoogleRouteSummary | null, error: string | null) => void;
   theme: 'dark' | 'light';
   textOnlyMode: boolean;
@@ -105,6 +107,7 @@ function CorridorAndRouteOverlays({
   selectedPickup,
   liveGoogleOrigin,
   liveGoogleDestination,
+  selectedTransitPlace,
   onLiveRouteComputed,
 }: {
   graph: GraphSnapshot | null;
@@ -116,6 +119,7 @@ function CorridorAndRouteOverlays({
   selectedPickup?: PickupPoint | null;
   liveGoogleOrigin?: { label: string; position: LatLng } | null;
   liveGoogleDestination?: { label: string; position: LatLng } | null;
+  selectedTransitPlace?: TransitPlace | null;
   onLiveRouteComputed?: (summary: LiveGoogleRouteSummary | null, error: string | null) => void;
 }) {
   const map = useMap();
@@ -371,6 +375,7 @@ export function CampusMap({
   selectedPickup,
   liveGoogleOrigin,
   liveGoogleDestination,
+  selectedTransitPlace,
   onLiveRouteComputed,
   theme,
   textOnlyMode,
@@ -424,75 +429,124 @@ export function CampusMap({
   if (textOnlyMode || !hasApiKey) {
     return (
       <section
-        aria-label="Text-only walking itinerary"
-        className="flex flex-col h-full min-h-[380px] bg-white dark:bg-[#111216] border border-zinc-200 dark:border-white/[0.08] rounded-2xl p-6 overflow-y-auto"
+        aria-label="Written itinerary and transit details"
+        className="flex flex-col h-full min-h-[380px] bg-white dark:bg-[#131820] border border-slate-200 dark:border-white/[0.08] rounded-2xl p-6 overflow-y-auto space-y-5"
       >
-        <div className="flex items-start justify-between gap-4 pb-4 border-b border-zinc-200 dark:border-white/[0.08]">
+        <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200 dark:border-white/[0.08]">
           <div>
-            <h2 className="font-display text-lg font-semibold text-zinc-950 dark:text-zinc-50">
-              Accessible Text Itinerary
+            <h2 className="font-display text-lg font-semibold text-slate-950 dark:text-slate-50">
+              {selectedTransitPlace ? 'Transit Stop & Walking Directions' : 'Written Walking Directions'}
             </h2>
-            <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
               {!hasApiKey
-                ? 'Interactive map key unavailable — full written directions and corridor advisories remain active.'
-                : 'Low-data text-only view active. All route comparisons, notices, and pickup instructions work without map tiles.'}
+                ? 'Text directions active without map tiles.'
+                : 'Low-data text mode active.'}
             </p>
           </div>
           {hasApiKey && (
             <button
               type="button"
               onClick={onToggleTextOnly}
-              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-zinc-200 dark:border-white/[0.1] text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-[#181A20] transition-colors whitespace-nowrap shrink-0"
+              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-white/[0.1] text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1B222D] transition-colors whitespace-nowrap shrink-0"
             >
-              Show interactive map
+              Show map
             </button>
           )}
         </div>
 
-        {selectedOption ? (
-          <div className="mt-5 space-y-4">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="font-display text-base font-semibold text-zinc-950 dark:text-zinc-50">
-                {selectedOption.title}
-              </h3>
-              <span className="font-mono tabular-nums text-xs text-zinc-600 dark:text-zinc-400">
-                {selectedOption.durationMinutes} min · {selectedOption.distanceMetres} m ·{' '}
-                {selectedOption.affectedMetres} m under notice · {selectedOption.unknownMetres} m limited check
+        {selectedTransitPlace && (
+          <div className="rounded-xl border border-amber-300/60 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/[0.06] p-4 space-y-2">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-sm font-semibold text-slate-950 dark:text-slate-50">
+                  {selectedTransitPlace.name}
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                  {selectedTransitPlace.feed.toUpperCase()} · {selectedTransitPlace.kind.replace('_', ' ')}
+                  {selectedTransitPlace.code ? ` · Code ${selectedTransitPlace.code}` : ''}
+                  {selectedTransitPlace.pilotArea ? ` · ${selectedTransitPlace.pilotArea} pilot` : ''}
+                </p>
+              </div>
+              <span className="font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-400 shrink-0">
+                {selectedTransitPlace.lat.toFixed(5)}, {selectedTransitPlace.lng.toFixed(5)}
               </span>
             </div>
-            <p className="text-sm text-zinc-700 dark:text-zinc-300">{selectedOption.explanation}</p>
-            <ol className="divide-y divide-zinc-200 dark:divide-white/[0.07] border-t border-b border-zinc-200 dark:border-white/[0.07]">
+            {selectedTransitPlace.description && (
+              <p className="text-xs text-slate-700 dark:text-slate-300">
+                {selectedTransitPlace.description}
+              </p>
+            )}
+            <p className="text-[11px] text-slate-600 dark:text-slate-400">
+              Static directory record (Reclaim Chennai / ChennaiGTFS, ODbL 1.0). Confirm footpath lighting, crossings, and pickup permissions on site.
+            </p>
+          </div>
+        )}
+
+        {selectedOption ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="font-display text-base font-semibold text-slate-950 dark:text-slate-50">
+                {selectedOption.title}
+              </h3>
+              <span className="font-mono tabular-nums text-xs text-slate-600 dark:text-slate-400">
+                {selectedOption.durationMinutes} min · {Number(selectedOption.distanceMetres).toFixed(0)} m
+                {Number(selectedOption.affectedMetres) > 0
+                  ? ` · ${Number(selectedOption.affectedMetres).toFixed(0)} m notice`
+                  : ''}
+                {Number(selectedOption.unknownMetres) > 0
+                  ? ` · ${Number(selectedOption.unknownMetres).toFixed(0)} m unchecked`
+                  : ''}
+              </span>
+            </div>
+            <p className="text-sm text-slate-700 dark:text-slate-300">{selectedOption.explanation}</p>
+            <ol className="divide-y divide-slate-200 dark:divide-white/[0.07] border-t border-b border-slate-200 dark:border-white/[0.07]">
               {selectedOption.steps.map((step, idx) => (
-                <li key={step.edgeId} className="py-3.5 space-y-1">
+                <li key={step.edgeId} className="py-3 space-y-1">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
+                    <span className="text-sm font-medium text-slate-950 dark:text-slate-50">
                       {idx + 1}. {step.segmentLabel}
                     </span>
-                    <span className="font-mono tabular-nums text-xs text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
-                      {step.segmentId} · {step.travelMinutes} min · {step.metres} m
+                    <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      {step.travelMinutes} min · {Number(step.metres).toFixed(0)} m
                     </span>
                   </div>
-                  <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                    {step.fromLabel} → {step.toLabel} · Accessibility: {step.accessibility.replace('_', ' ')} ·{' '}
-                    {step.coverageStatus === 'limited_info' ? 'Limited recent check' : 'Recently verified'}
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    {step.fromLabel} → {step.toLabel} · {step.accessibility.replace('_', ' ')} ·{' '}
+                    {step.coverageStatus === 'limited_info' ? 'Unchecked section' : 'Checked'}
                   </p>
                   {step.activeNotices.map((n) => (
                     <p
                       key={n.noticeId}
-                      className="text-xs font-medium text-amber-700 dark:text-amber-400 pt-1"
+                      className="text-xs font-medium text-amber-700 dark:text-amber-400 pt-0.5"
                     >
-                      Notice ({formatCategory(n.category)}): {n.summary}
+                      {formatCategory(n.category)}: {n.summary}
                     </p>
                   ))}
                 </li>
               ))}
             </ol>
           </div>
+        ) : selectedTransitPlace ? (
+          <div className="space-y-2 text-xs text-slate-600 dark:text-slate-400 pt-1">
+            <p>
+              Record ID: <span className="font-mono text-slate-800 dark:text-slate-200">{selectedTransitPlace.id}</span>
+              {selectedTransitPlace.parentId ? (
+                <>
+                  {' '}· Parent station:{' '}
+                  <span className="font-mono text-slate-800 dark:text-slate-200">{selectedTransitPlace.parentId}</span>
+                </>
+              ) : null}
+            </p>
+            <p>
+              Use <strong className="text-slate-800 dark:text-slate-200">{selectedTransitPlace.pilotArea ? `Open ${selectedTransitPlace.pilotArea} walks` : 'Night Walks'}</strong> to compare surveyed walking routes, or click{' '}
+              <strong className="text-slate-800 dark:text-slate-200">Plan Ride</strong> to pick up from the nearest bay.
+            </p>
+          </div>
         ) : (
           <div className="my-auto py-12 text-center space-y-2">
-            <Navigation className="w-6 h-6 mx-auto text-zinc-400" aria-hidden="true" />
-            <p className="text-sm text-zinc-600 dark:text-zinc-400">
-              Select an origin and destination on the left to inspect written walking directions.
+            <Navigation className="w-6 h-6 mx-auto text-slate-400" aria-hidden="true" />
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              Select a route on the left to read step-by-step directions.
             </p>
           </div>
         )}
@@ -607,6 +661,29 @@ export function CampusMap({
                 title: liveGoogleDestination.label,
                 subtitle: 'Live Google Places destination',
                 detail: `${liveGoogleDestination.position.lat.toFixed(5)}, ${liveGoogleDestination.position.lng.toFixed(5)}`,
+              })
+            }
+          />
+        )}
+
+        {/* Selected Chennai Transit Stop Pin */}
+        {selectedTransitPlace && (
+          <NodeAdvancedMarker
+            position={{ lat: selectedTransitPlace.lat, lng: selectedTransitPlace.lng }}
+            title={selectedTransitPlace.name}
+            background="#0284C7"
+            borderColor="#E0F2FE"
+            glyphColor="#FFFFFF"
+            glyphText="T"
+            zIndex={230}
+            onMarkerClick={(anchor) =>
+              setActiveInfo({
+                anchor,
+                title: selectedTransitPlace.name,
+                subtitle: `${selectedTransitPlace.feed.toUpperCase()} · ${selectedTransitPlace.kind.replace('_', ' ')}${selectedTransitPlace.code ? ` · ${selectedTransitPlace.code}` : ''}`,
+                detail:
+                  selectedTransitPlace.description ||
+                  'Static transit record from Reclaim Chennai / ChennaiGTFS (ODbL 1.0).',
               })
             }
           />
