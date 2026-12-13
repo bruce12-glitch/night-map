@@ -1,0 +1,55 @@
+area,straight_line_m,id,feed,source_id,kind,name,description,code,parent_id,lat,lng
+Guindy,0.0,suburban:STN_GDY,suburban,STN_GDY,station,GUINDY,,GDY,,13.00828343,80.21249612
+Guindy,49.2,suburban:ENT_GDY_2,suburban,ENT_GDY_2,entrance,GUINDY entrance B1,,,suburban:STN_GDY,13.00872563,80.21248617
+Guindy,70.2,suburban:ENT_GDY_1,suburban,ENT_GDY_1,entrance,GUINDY entrance A1,,,suburban:STN_GDY,13.00828742,80.21314363
+Guindy,72.4,cmrl:ENT_113_2,cmrl,ENT_113_2,entrance,Guindy entrance,A Entrance Staircase ( Near By Escalator ),,cmrl:STN_SGU,13.0088793722222,80.2127656277778
+Guindy,104.6,mtc:S00067,mtc,S00067,bus_stop,Guindy Railway Station,,,,13.008299,80.213461
+Guindy,113.9,cmrl:STN_SGU,cmrl,STN_SGU,station,Guindy,,SGU,,13.0091657741096,80.2130302370042
+Guindy,123.8,mtc:S03044,mtc,S03044,bus_stop,Guindy Metro Station,,,,13.009255,80.213054
+Guindy,158.1,cmrl:ENT_113_1,cmrl,ENT_113_1,entrance,Guindy entrance,B Entrance Staircase,,cmrl:STN_SGU,13.0093688305556,80.2134394388889
+Guindy,201.0,mtc:S00188,mtc,S00188,bus_stop,Guindy B.T.,,,,13.009308,80.210968
+Guindy,301.1,mtc:S00234,mtc,S00234,bus_stop,Guindy M K N Salai,,,,13.007629,80.209799
+Guindy,388.6,mtc:S00285,mtc,S00285,bus_stop,Telephone Exchange Guindy,,,,13.011763,80.212833
+Guindy,399.7,mtc:S03193,mtc,S03193,bus_stop,Alandur Gandhi Market,,,,13.0062,80.20949
+Guindy,412.1,mtc:S00097,mtc,S00097,bus_stop,Padavattamman Kovil,,,,13.00458,80.21236
+Guindy,469.8,mtc:S00068,mtc,S00068,bus_stop,Maduvankarai,,,,13.004084,80.212022
+Guindy,520.3,mtc:S03188,mtc,S03188,bus_stop,Race Courese Road Junction,,,,13.003664,80.211734
+Guindy,540.7,mtc:SM4367d68c,mtc,SM4367d68c,bus_stop,M.G.R. Medical University,,,,13.010745,80.2168
+Guindy,614.0,mtc:S00189,mtc,S00189,bus_stop,Guindy TVK Estate,,,,13.013805,80.212428
+Guindy,651.3,mtc:S00262,mtc,S00262,bus_stop,Guindy Estate BSNL Office,,,,13.012923,80.208827
+Guindy,797.0,mtc:S02781,mtc,S02781,bus_stop,Labour Colony,,,,13.015071,80.214861
+Guindy,820.9,mtc:SMb75574f7,mtc,SMb75574f7,bus_stop,Kathipara Bridge,,,,13.00819,80.20492
+Guindy,848.3,mtc:S03336,mtc,S03336,bus_stop,Maduvankarai Pillayar Kovil,,,,13.000817,80.210889
+Guindy,891.7,mtc:S03145,mtc,S03145,bus_stop,Padavattamman School,,,,13.000411,80.214062
+Guindy,930.9,mtc:S00551,mtc,S00551,bus_stop,Kanigapuram,,,,13.004967,80.220385
+Guindy,932.9,mtc:S03212,mtc,S03212,bus_stop,Kannigapuram,,,,13.004894,80.220373
+Guindy,964.9,mtc:S00235,mtc,S00235,bus_stop,Guindy M K N Salai,,,,13.00773,80.203608
+Guindy,978.4,mtc:S03210,mtc,S03210,bus_stop,Chellammal College,,,,13.011981,80.220691
+Guindy,988.7,mtc:S00096,mtc,S00096,bus_stop,Padavattamman Kovil,,,,12.999585,80.214388
+Tambaram,0.0,suburban:STN_TBM,suburban,STN_TBM,station,TAMBARAM,,TBM,,12.92534508,80.11891922
+Tambaram,66.0,suburban:ENT_TBM_2,suburban,ENT_TBM_2,entrance,TAMBARAM entrance AL1,,,suburban:STN_TBM,12.92478114,80.11910802
+Tambaram,71.6,suburban:ENT_TBM_1,suburban,ENT_TBM_1,entrance,TAMBARAM entrance A1,,,suburban:STN_TBM,12.92471366,80.11904648
+Tambaram,128.7,suburban:ENT_TBM_3,suburban,ENT_TBM_3,entrance,TAMBARAM entrance B1,,,suburban:STN_TBM,12.92586076,80.11785572
+Tambaram,184.5,suburban:ENT_TBM_5,suburban,ENT_TBM_5,entrance,TAMBARAM entrance R2,,,suburban:STN_TBM,12.92689689,80.11831572
+Tambaram,200.3,mtc:S00216,mtc,S00216,bus_stop,Tambaram West Bus Stand,,,,12.925472,80.117076
+Tambaram,234.4,suburban:ENT_TBM_4,suburban,ENT_TBM_4,entrance,TAMBARAM entrance R1,,,suburban:STN_TBM,12.92724477,80.11798187
+Tambaram,236.6,mtc:S02377,mtc,S02377,bus_stop,Tambaram West Bus Stand,,,,12.927459,80.118667
+Tambaram,288.7,mtc:S00718,mtc,S00718,bus_stop,Tambaram East B.T.,,,,12.923329,80.120598
+Tambaram,356.0,mtc:S00494,mtc,S00494,bus_stop,Tambaram West,,,,12.924655,80.115712
+Tambaram,375.7,mtc:SM6df5c158,mtc,SM6df5c158,bus_stop,M.R. Theatre,,,,12.92455,80.11555
+Tambaram,406.9,mtc:S00084,mtc,S00084,bus_stop,Tambaram Railway Station East,,,,12.923306,80.122037
+Tambaram,466.2,mtc:S00496,mtc,S00496,bus_stop,Tambaram West,,,,12.92936,80.11768
+Tambaram,780.9,mtc:S00085,mtc,S00085,bus_stop,Poondi Bazaar,,,,12.92309,80.125743
+Tambaram,982.1,mtc:S01665,mtc,S01665,bus_stop,Seva Sadan Higher Secondary School,,,,12.930692,80.111706
+Velachery,0.0,suburban:STN_VLCY,suburban,STN_VLCY,station,VELACHERY,,VLCY,,12.967256,80.22054
+Velachery,240.4,suburban:ENT_VLCY_1,suburban,ENT_VLCY_1,entrance,VELACHERY entrance A1,,,suburban:STN_VLCY,12.96781097,80.2183957
+Velachery,251.1,suburban:ENT_VLCY_2,suburban,ENT_VLCY_2,entrance,VELACHERY entrance A2,,,suburban:STN_VLCY,12.96714067,80.21822584
+Velachery,321.2,mtc:S00074,mtc,S00074,bus_stop,Velachery Railway Station,,,,12.967115,80.217579
+Velachery,477.3,mtc:S03331,mtc,S03331,bus_stop,Velachery MRTS,,,,12.971359,80.219247
+Velachery,517.0,mtc:S03342,mtc,S03342,bus_stop,Kaiveli R.S.,,,,12.97171,80.21917
+Velachery,607.2,mtc:S00460,mtc,S00460,bus_stop,Madipakkam Road Junction,,,,12.96395,80.21608
+Velachery,670.6,mtc:S00075,mtc,S00075,bus_stop,Kaiveli,,,,12.963553,80.215655
+Velachery,706.3,mtc:S03345,mtc,S03345,bus_stop,Velachery Ram Nagar,,,,12.972145,80.216379
+Velachery,917.9,mtc:S03340,mtc,S03340,bus_stop,Velachery B.T.,,,,12.97551,80.220405
+Velachery,981.2,mtc:S00073,mtc,S00073,bus_stop,Velachery,,,,12.976051,80.221278
+Velachery,994.3,mtc:S03147,mtc,S03147,bus_stop,Vijaya Nagar,,,,12.976171,80.221253
