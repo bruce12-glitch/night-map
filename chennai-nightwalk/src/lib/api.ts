@@ -113,7 +113,39 @@ async function requestJson<T>(
   return parsed as T;
 }
 
+export type TransitPlace = {
+  id: string;
+  feed: 'mtc' | 'suburban' | 'cmrl';
+  kind: 'station' | 'entrance' | 'bus_stop';
+  name: string;
+  description: string;
+  code: string;
+  parentId: string | null;
+  lat: number;
+  lng: number;
+  pilotArea: string | null;
+  metresFromReferenceStation: number | null;
+};
+
 export const api = {
+  searchTransit(filters: {
+    q?: string;
+    area?: 'Tambaram' | 'Guindy' | 'Velachery';
+    feed?: TransitPlace['feed'];
+    kind?: TransitPlace['kind'];
+    limit?: number;
+  }, signal?: AbortSignal): Promise<{
+    metadata: Record<string, string>;
+    hasMore: boolean;
+    places: TransitPlace[];
+  }> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) {
+      if (value !== undefined) params.set(key, String(value));
+    }
+    return requestJson('/api/v1/transit/stops?' + params.toString(), {signal});
+  },
+
   getPersonas(): Promise<{ personas: DemoPersonaDto[] }> {
     return requestJson('/api/v1/personas');
   },

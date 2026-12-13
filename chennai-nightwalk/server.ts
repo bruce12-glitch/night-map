@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { openTransit } from './integration/transit.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
@@ -255,6 +256,10 @@ async function startServer() {
     req.principal = verifySessionToken(req.header('Authorization'));
     next();
   });
+
+  // Independently sourced transit places cannot be passed to the walking router.
+  const directory = openTransit();
+  app.get('/api/v1/transit/stops', directory.handler);
 
   // --- Health & Directory ---
   app.get('/api/v1/health', (req: TracedRequest, res: Response) => {

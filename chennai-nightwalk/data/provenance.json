@@ -1,0 +1,33 @@
+{
+  "attribution": "Reclaim Chennai / ChennaiGTFS, Chennai One collection. Station codes and entrances from CUMTA (Government Open Data Licence - India).",
+  "source": "https://github.com/reclaimchennai/ChennaiGTFS/tree/c4df3e28a9d7f3de1d65f60f9e51e512888c6187/data/chennai-one",
+  "revision": "c4df3e28a9d7f3de1d65f60f9e51e512888c6187",
+  "licence": "ODbL 1.0",
+  "licenceUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+  "scope": "Static transit locations. No verified walking paths, lighting, operating status or pickup permissions.",
+  "pilot": "Within 1000 metres straight-line of the source suburban station coordinates.",
+  "retrieved": "2026-12-13",
+  "files": [
+    {
+      "feed": "mtc",
+      "url": "https://raw.githubusercontent.com/reclaimchennai/ChennaiGTFS/c4df3e28a9d7f3de1d65f60f9e51e512888c6187/data/chennai-one/mtc/stops.txt",
+      "git_blob": "9ea1f670d4e3d61815340e444f52b2be2442b41d",
+      "sha256": "928d4b7eb0acad9e2d8e496c7fcb15d24bd875c56b1fe29df4cde6542fc14306",
+      "source_rows": 3834
+    },
+    {
+      "feed": "cmrl",
+      "url": "https://raw.githubusercontent.com/reclaimchennai/ChennaiGTFS/c4df3e28a9d7f3de1d65f60f9e51e512888c6187/data/chennai-one/cmrl/stops.txt",
+      "git_blob": "c44d2c02dda8e567393c2e580e65cf255b10fffd",
+      "sha256": "aaea0e07c5d9805792743bf74ad99f8523eeb5efc15aa89c8b769f39624b7617",
+      "source_rows": 314
+    },
+    {
+      "feed": "suburban",
+      "url": "https://raw.githubusercontent.com/reclaimchennai/ChennaiGTFS/c4df3e28a9d7f3de1d65f60f9e51e512888c6187/data/chennai-one/suburban/stops.txt",
+      "git_blob": "c138e323d478301fa4baf97dd89be85a3efe6b26",
+      "sha256": "ff2face5b42a36081499b331ec520fb72e7d77518615bee7f354d4c584cff897",
+      "source_rows": 388
+    }
+  ]
+}
