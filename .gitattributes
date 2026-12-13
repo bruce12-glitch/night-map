@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.sqlite binary
+*.db binary
+*.png binary
+*.jpg binary
+*.webp binary

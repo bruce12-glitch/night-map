@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 
-const expected = '4088dbed8e69232cd5b05beee6c9d4626a5fd55a30f6e9c45ec39607c5e4a0c5';
+const expected = '7a91196c541af02a77bf830958d50465f9dccbb936ae0b250565675f787481dc';
 const allowedAreas = ['Guindy', 'Tambaram', 'Velachery'];
 const feeds = ['mtc','cmrl','suburban'];
 const kinds = ['station','entrance','bus_stop'];
