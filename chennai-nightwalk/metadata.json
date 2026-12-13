@@ -1,0 +1,11 @@
+{
+  "name": "Chennai NightWalk",
+  "description": "After-dark pedestrian route comparison, verified ride handoff, help directory, and community condition reporting across Chennai and the SRM KTR pilot corridor.",
+  "requestFramePermissions": [
+    "geolocation",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

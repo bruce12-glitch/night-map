@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <script>
+      (function () {
+        // Isolate uncaught errors thrown strictly by third-party browser extensions
+        window.addEventListener(
+          'error',
+          function (e) {
+            var src = (e && e.filename) || '';
+            var stack = e && e.error && e.error.stack ? String(e.error.stack) : '';
+            if (
+              src.indexOf('chrome-extension://') === 0 ||
+              src.indexOf('moz-extension://') === 0 ||
+              stack.indexOf('chrome-extension://') !== -1 ||
+              stack.indexOf('moz-extension://') !== -1
+            ) {
+              e.preventDefault();
+              e.stopImmediatePropagation();
+            }
+          },
+          true,
+        );
+        // If the host frame exposes window.fetch as a configurable getter-only property,
+        // attach a safe no-op setter so browser extensions attempting `window.fetch = ...`
+        // do not crash while keeping the original getter untouched.
+        try {
+          var desc = Object.getOwnPropertyDescriptor(window, 'fetch');
+          if (desc && desc.get && !desc.set && desc.configurable) {
+            Object.defineProperty(window, 'fetch', {
+              configurable: true,
+              enumerable: desc.enumerable,
+              get: desc.get,
+              set: function () {},
+            });
+          }
+        } catch (_) {
+          // Host frame locked window.fetch non-configurably; leave untouched.
+        }
+      })();
+    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Chennai NightWalk — After-Dark Route Comparison &amp; Ride Handoff</title>
+    <meta
+      name="description"
+      content="After-dark pedestrian route comparison, verified ride handoff, help directory, and community condition reporting across Chennai and the SRM KTR pilot corridor."
+    />
+    <meta property="og:title" content="Chennai NightWalk — After-Dark Route Comparison &amp; Ride Handoff" />
+    <meta
+      property="og:description"
+      content="Compare walking routes after dark with lighting advisories, gate schedules, verified pickup bays, and accessible text itineraries across Chennai."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&family=Noto+Sans+Tamil:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-[#F8F8F6] text-zinc-900 dark:bg-[#09090B] dark:text-zinc-100 antialiased selection:bg-amber-500/25">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
