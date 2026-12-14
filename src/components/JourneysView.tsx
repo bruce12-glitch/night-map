@@ -672,26 +672,35 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
               )}
 
               {/* Active Validated Pickup Summary */}
-              <div className="rounded-xl bg-[#EEF4FA] dark:bg-[#24323F] p-3.5 space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-[#007B83] dark:text-[#56C8D0]">
-                    Selected Pickup
-                  </span>
-                  <span className="text-[11px] font-medium tabular-nums text-[#5E6368] dark:text-[#9AA0A6]">
-                    {selectedPickup.id === 'direct-origin-pin'
-                      ? '0 m (At your location)'
-                      : `${formatDist(pickupCheck.distanceMetres)} · ${pickupCheck.walkMinutes} min walk`}
-                  </span>
-                </div>
-                <div className="text-[14px] font-medium text-[#1F1F1F] dark:text-[#E8EAED] flex items-center gap-1.5">
-                  <MapPin className="w-4 h-4 text-[#007B83] dark:text-[#56C8D0] shrink-0" />
-                  {selectedPickup.label}
-                </div>
-                <div className="text-[12px] text-[#5E6368] dark:text-[#9AA0A6]">{selectedPickup.address}</div>
-                <div className="text-[11px] text-[#5E6368] dark:text-[#9AA0A6]">
-                  Source: {selectedPickup.provenance.source} ({selectedPickup.provenance.reliability.replace('_', ' ')})
-                </div>
-              </div>
+              {(() => {
+                const selectedAlt = pickupCheck.alternatives.find(
+                  (a) => a.pickup.id === selectedPickup.id,
+                );
+                const activeDistanceMetres = selectedAlt?.distanceMetres ?? pickupCheck.distanceMetres;
+                const activeWalkMinutes = selectedAlt?.walkMinutes ?? pickupCheck.walkMinutes;
+                return (
+                  <div className="rounded-xl bg-[#EEF4FA] dark:bg-[#24323F] p-3.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-[#007B83] dark:text-[#56C8D0]">
+                        Selected Pickup
+                      </span>
+                      <span className="text-[11px] font-medium tabular-nums text-[#5E6368] dark:text-[#9AA0A6]">
+                        {selectedPickup.id === 'direct-origin-pin'
+                          ? '0 m (At your location)'
+                          : `${formatDist(activeDistanceMetres)} · ${activeWalkMinutes} min walk`}
+                      </span>
+                    </div>
+                    <div className="text-[14px] font-medium text-[#1F1F1F] dark:text-[#E8EAED] flex items-center gap-1.5">
+                      <MapPin className="w-4 h-4 text-[#007B83] dark:text-[#56C8D0] shrink-0" />
+                      {selectedPickup.label}
+                    </div>
+                    <div className="text-[12px] text-[#5E6368] dark:text-[#9AA0A6]">{selectedPickup.address}</div>
+                    <div className="text-[11px] text-[#5E6368] dark:text-[#9AA0A6]">
+                      Source: {selectedPickup.provenance.source} ({selectedPickup.provenance.reliability.replace('_', ' ')})
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Nearby Verified Bay Alternatives */}
               {pickupCheck.alternatives.length > 0 && (

@@ -190,7 +190,9 @@ export default function App() {
   const [gpsBusy, setGpsBusy] = useState(false);
 
   // Nearby Places Explorer & Place Details state
+  const [mapCenter, setMapCenter] = useState<LatLng>({ lat: 13.0111, lng: 80.2358 });
   const [nearbyCategory, setNearbyCategory] = useState<NearbyExplorerCategory | null>(null);
+  const [nearbyAnchor, setNearbyAnchor] = useState<LatLng | null>(null);
   const [nearbyPlaces, setNearbyPlaces] = useState<UnifiedPlaceResult[]>([]);
   const [nearbyLoading, setNearbyLoading] = useState(false);
   const [selectedPlace, setSelectedPlace] = useState<UnifiedPlaceResult | null>(null);
@@ -421,39 +423,46 @@ export default function App() {
     preferStepFree,
   ]);
 
-  // Load nearby student places whenever a Nearby Explorer category is active
+  // Load nearby student places whenever a Nearby Explorer category or search anchor is active
   useEffect(() => {
     if (!nearbyCategory) {
       setNearbyPlaces([]);
+      setNearbyLoading(false);
       return;
     }
-    const refPos = userGps ?? origin.position;
+    const refPos = nearbyAnchor ?? mapCenter;
+    const controller = new AbortController();
     let cancelled = false;
     setNearbyLoading(true);
     commuterApi
-      .fetchNearbyPlaces(refPos, nearbyCategory)
+      .fetchNearbyPlaces(refPos, nearbyCategory, controller.signal)
       .then((items) => {
         if (!cancelled) setNearbyPlaces(items);
       })
-      .catch(() => {
-        if (!cancelled) setNearbyPlaces([]);
+      .catch((err) => {
+        if (!cancelled && (err as { name?: string })?.name !== 'AbortError') {
+          setNearbyPlaces([]);
+        }
       })
       .finally(() => {
         if (!cancelled) setNearbyLoading(false);
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [nearbyCategory, origin.position.lat, origin.position.lng, userGps?.lat, userGps?.lng]);
+  }, [nearbyCategory, nearbyAnchor?.lat, nearbyAnchor?.lng]);
 
-  // Keep nearest verified emergency directory sorted around current GPS or origin
+  // Keep nearest verified Police Stations & 24/7 Hospitals sorted around current GPS or origin
   useEffect(() => {
     const refPos = userGps ?? origin.position;
     let cancelled = false;
     commuterApi
       .fetchNearbyInfrastructure(refPos)
       .then((items) => {
-        if (!cancelled) setNearbyHelp(items);
+        if (!cancelled) {
+          setNearbyHelp(items.filter((i) => i.category === 'police' || i.category === 'hospital'));
+        }
       })
       .catch(() => {});
     return () => {
@@ -615,9 +624,13 @@ export default function App() {
   const handleOpenNearbyCategory = (cat: NearbyExplorerCategory) => {
     if (nearbyCategory === cat && !selectedPlace) {
       setNearbyCategory(null);
+      setNearbyAnchor(null);
       return;
     }
     setSelectedPlace(null);
+    if (!nearbyAnchor) {
+      setNearbyAnchor(mapCenter);
+    }
     setNearbyCategory(cat);
     setActiveTab('explore');
     setDesktopPanelOpen(true);
@@ -640,6 +653,7 @@ export default function App() {
     });
     setSelectedPlace(null);
     setNearbyCategory(null);
+    setNearbyAnchor(null);
     setActiveTab('explore');
     setDesktopPanelOpen(true);
   };
@@ -652,6 +666,7 @@ export default function App() {
     });
     setSelectedPlace(null);
     setNearbyCategory(null);
+    setNearbyAnchor(null);
     setActiveTab('explore');
     setDesktopPanelOpen(true);
   };
@@ -925,7 +940,10 @@ export default function App() {
                 onChangeCategory={setNearbyCategory}
                 onSelectPlace={handleInspectPlace}
                 onDirectionsTo={handleDirectionsToPlace}
-                onClose={() => setNearbyCategory(null)}
+                onClose={() => {
+                  setNearbyCategory(null);
+                  setNearbyAnchor(null);
+                }}
               />
             ) : (
               <ExploreDirectionsPanel
@@ -1025,10 +1043,17 @@ export default function App() {
             onTogglePolice={setShowPolice}
             onToggleHospitals={setShowHospitals}
             onTogglePharmacies={setShowPharmacies}
+            onMapCenterChange={setMapCenter}
+            showSearchAreaButton={Boolean(
+              nearbyCategory &&
+                nearbyAnchor &&
+                haversineMetres(mapCenter, nearbyAnchor).toNumber() > 350,
+            )}
+            onSearchThisArea={() => setNearbyAnchor(mapCenter)}
           />
 
           {/* Desktop Floating Google Maps Category & Action Chips (Top-Left of Map) */}
-          <div className="hidden md:flex absolute top-3 left-3 z-[430] items-center gap-1.5 max-w-[calc(100%-156px)] overflow-x-auto pb-1">
+          <div className="hidden md:flex absolute top-3 left-3 z-[430] items-center gap-1.5 max-w-[calc(100%-156px)] overflow-x-auto no-scrollbar pb-1">
             {homePlace ? (
               <div className="inline-flex items-center rounded-full bg-white dark:bg-[#282A2D] gmap-shadow overflow-hidden shrink-0">
                 <button
@@ -1147,8 +1172,18 @@ export default function App() {
             userGps={userGps}
             savedPlaces={savedPlaces}
             activeNearbyCategory={nearbyCategory}
-            onChangeOrigin={setOrigin}
-            onChangeDestination={setDestination}
+            onChangeOrigin={(loc) => {
+              setOrigin(loc);
+              setSelectedPlace(null);
+              setNearbyCategory(null);
+              setNearbyAnchor(null);
+            }}
+            onChangeDestination={(loc) => {
+              setDestination(loc);
+              setSelectedPlace(null);
+              setNearbyCategory(null);
+              setNearbyAnchor(null);
+            }}
             onSwap={handleSwapEnds}
             onUseCurrentLocation={() => handleRequestGps(true, false)}
             onOpenSetHome={() => setSetHomeOpen(true)}
@@ -1165,7 +1200,7 @@ export default function App() {
           />
 
           {selectedPlace ? (
-            <div className="md:hidden absolute left-0 right-0 bottom-0 z-[450] max-h-[76dvh] h-[68dvh] rounded-t-[26px] overflow-hidden border-t border-[#DADCE0] dark:border-[#3C4043] gmap-shadow-lg bg-white dark:bg-[#1F2022]">
+            <div className="md:hidden absolute left-0 right-0 bottom-0 z-[450] max-h-[60dvh] h-[54dvh] rounded-t-[26px] overflow-hidden border-t border-[#DADCE0] dark:border-[#3C4043] gmap-shadow-lg bg-white dark:bg-[#1F2022]">
               <PlaceDetailsCard
                 lang={lang}
                 place={selectedPlace}
@@ -1179,7 +1214,7 @@ export default function App() {
               />
             </div>
           ) : nearbyCategory ? (
-            <div className="md:hidden absolute left-0 right-0 bottom-0 z-[450] max-h-[68dvh] h-[62dvh] rounded-t-[26px] overflow-hidden border-t border-[#DADCE0] dark:border-[#3C4043] gmap-shadow-lg bg-white dark:bg-[#1F2022]">
+            <div className="md:hidden absolute left-0 right-0 bottom-0 z-[450] max-h-[56dvh] h-[50dvh] rounded-t-[26px] overflow-hidden border-t border-[#DADCE0] dark:border-[#3C4043] gmap-shadow-lg bg-white dark:bg-[#1F2022]">
               <NearbyPlacesDrawer
                 lang={lang}
                 category={nearbyCategory}
@@ -1188,7 +1223,10 @@ export default function App() {
                 onChangeCategory={setNearbyCategory}
                 onSelectPlace={handleInspectPlace}
                 onDirectionsTo={handleDirectionsToPlace}
-                onClose={() => setNearbyCategory(null)}
+                onClose={() => {
+                  setNearbyCategory(null);
+                  setNearbyAnchor(null);
+                }}
               />
             </div>
           ) : (

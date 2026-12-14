@@ -237,8 +237,8 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
             )}
           </div>
 
-          {/* Horizontal Pill Strip (Exact match to Screenshot 2: Solid #007B83 Directions + Ice-Cyan #D3F0F4 tonal pills) */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+          {/* Wrapped Pill Strip (Google Maps Solid #007B83 Directions + Ice-Cyan #D3F0F4 tonal pills, zero clipping at 404px) */}
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => onDirectionsTo(place)}

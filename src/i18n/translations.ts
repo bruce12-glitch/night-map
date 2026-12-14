@@ -202,6 +202,10 @@ export const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     stepFreeEntryCaution: 'Steps or barriers noted on entry',
     stepFreeEntryUnknown: 'Entrance accessibility not verified on map',
     placeDetailsTooltip: 'View place details',
+    searchThisArea: 'Search this area',
+    clearInput: 'Clear input',
+    viewDetailsAndSteps: 'Why recommended & steps',
+    hideDetails: 'Show less',
     // Attribution
     transitAttribution: 'Chennai transit directory: CUMTA / CMRL / MTC / Southern Railway (ODbL 1.0) · Maps & routing: OpenStreetMap contributors',
   },
@@ -397,6 +401,10 @@ export const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     stepFreeEntryCaution: 'நுழைவாயிலில் படிகள் அல்லது தடைகள் இருக்கலாம்',
     stepFreeEntryUnknown: 'நுழைவாயில் அணுகல் வரைபடத்தில் சரிபார்க்கப்படவில்லை',
     placeDetailsTooltip: 'இடத்தின் விவரங்களைக் காண்க',
+    searchThisArea: 'இந்தப் பகுதியில் தேடு',
+    clearInput: 'உள்ளீட்டை அழி',
+    viewDetailsAndSteps: 'பரிந்துரை & நடை படிகள்',
+    hideDetails: 'சுருக்குக',
     transitAttribution: 'சென்னை போக்குவரத்து தரவு: CUMTA / CMRL / MTC / Southern Railway (ODbL 1.0) · வரைபடம்: OpenStreetMap',
   },
 };

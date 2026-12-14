@@ -221,13 +221,14 @@ export const commuterApi = {
   async fetchNearbyPlaces(
     pos: LatLng,
     category: NearbyExplorerCategory = 'all',
+    signal?: AbortSignal,
   ): Promise<UnifiedPlaceResult[]> {
     const q = new URLSearchParams({
       lat: pos.lat.toFixed(5),
       lng: pos.lng.toFixed(5),
       category,
     });
-    const res = await fetch(`/api/v1/nearby?${q.toString()}`);
+    const res = await fetch(`/api/v1/nearby?${q.toString()}`, signal ? { signal } : undefined);
     if (!res.ok) return [];
     const data = (await res.json()) as { items?: UnifiedPlaceResult[] };
     return data.items ?? [];

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import { Crosshair, Home, Layers } from 'lucide-react';
+import { Crosshair, Home, Layers, Search } from 'lucide-react';
 import {
   MAP_SCROLL_CONFIG,
   type CommuterRouteChoice,
@@ -19,6 +19,10 @@ import type { LatLng } from '../domain/types';
 import { commuterApi, type UnifiedPlaceResult } from '../lib/commuterApi';
 import type { CommunityReportDoc, SavedPlaceDoc } from '../lib/firestoreService';
 import { t, type Lang } from '../i18n/translations';
+import {
+  formatLocalizedDuration,
+  getLocalizedRouteChoiceShortLabel,
+} from '../i18n/routeLocalization';
 import { Buildings3DOverlay, type BuildingFootprintItem } from './Buildings3DOverlay';
 import { MapLayersPanel } from './MapLayersPanel';
 
@@ -48,6 +52,9 @@ interface CommuterMapProps {
   onTogglePolice?: (v: boolean) => void;
   onToggleHospitals?: (v: boolean) => void;
   onTogglePharmacies?: (v: boolean) => void;
+  onMapCenterChange?: (center: LatLng) => void;
+  showSearchAreaButton?: boolean;
+  onSearchThisArea?: () => void;
 }
 
 const LAYER_STORAGE_KEY = 'nightmaps_map_layers_v1';
@@ -89,12 +96,17 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
   onTogglePolice: onControlledPolice,
   onToggleHospitals: onControlledHospitals,
   onTogglePharmacies: onControlledPharmacies,
+  onMapCenterChange,
+  showSearchAreaButton = false,
+  onSearchThisArea,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const layersWrapRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const onInspectPlaceRef = useRef(onInspectPlace);
   onInspectPlaceRef.current = onInspectPlace;
+  const onMapCenterChangeRef = useRef(onMapCenterChange);
+  onMapCenterChangeRef.current = onMapCenterChange;
 
   const baseTileLayerRef = useRef<L.TileLayer | null>(null);
   const baseLabelsLayerRef = useRef<L.TileLayer | null>(null);
@@ -191,7 +203,12 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
     mapRef.current = map;
 
     const handleZoom = () => setCurrentZoom(Number(map.getZoom().toFixed(2)));
+    const handleMoveEnd = () => {
+      const center = map.getCenter();
+      onMapCenterChangeRef.current?.({ lat: center.lat, lng: center.lng });
+    };
     map.on('zoomend', handleZoom);
+    map.on('moveend', handleMoveEnd);
 
     const resizeObserver = new ResizeObserver(() => {
       map.invalidateSize();
@@ -200,6 +217,7 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
 
     return () => {
       map.off('zoomend', handleZoom);
+      map.off('moveend', handleMoveEnd);
       resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;
@@ -428,6 +446,9 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
     const layer = buildings3DLayerRef.current;
     if (!map || !layer) return;
 
+    const size = map.getSize();
+    if (size.x <= 0 || size.y <= 0) return;
+
     const zoom = map.getZoom();
     if (!is3DBuildingsSupportedAtZoom(zoom)) {
       layer.setData([]);
@@ -436,11 +457,19 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
     }
 
     const bounds = map.getBounds();
+    const south = bounds.getSouth();
+    const west = bounds.getWest();
+    const north = bounds.getNorth();
+    const east = bounds.getEast();
+    if (!(north > south + 0.00002 && east > west + 0.00002)) {
+      return;
+    }
+
     const res = await commuterApi.fetchBuildings3DOverlay({
-      south: bounds.getSouth(),
-      west: bounds.getWest(),
-      north: bounds.getNorth(),
-      east: bounds.getEast(),
+      south,
+      west,
+      north,
+      east,
     });
     if (buildings3DLayerRef.current) {
       buildings3DLayerRef.current.setData(res.buildings as BuildingFootprintItem[]);
@@ -542,10 +571,13 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
       }).addTo(group);
 
       line.on('click', () => onSelectChoice(route.choiceKey));
-      line.bindTooltip(`${route.shortLabel} · ${route.durationMinutes} min`, {
-        sticky: true,
-        direction: 'top',
-      });
+      line.bindTooltip(
+        `${getLocalizedRouteChoiceShortLabel(lang, route.choiceKey, route.shortLabel === 'Step-free')} · ${formatLocalizedDuration(lang, route.durationMinutes)}`,
+        {
+          sticky: true,
+          direction: 'top',
+        },
+      );
     }
 
     if (boundsPoints.length >= 2) {
@@ -555,7 +587,7 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
         maxZoom: 16,
       });
     }
-  }, [routes, selectedChoice, theme, onSelectChoice]);
+  }, [routes, selectedChoice, theme, lang, onSelectChoice]);
 
   // Draw origin, destination, home pin, and live GPS location + accuracy halo
   useEffect(() => {
@@ -809,10 +841,23 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
         </div>
       )}
 
+      {/* Google Maps-style Floating "Search this area" Pill after panning in Nearby Explorer */}
+      {showSearchAreaButton && onSearchThisArea && !gpsNotice && (
+        <button
+          type="button"
+          onClick={onSearchThisArea}
+          data-testid="search-this-area-btn"
+          className="absolute top-[116px] md:top-[52px] left-1/2 -translate-x-1/2 z-[435] h-8 px-3.5 rounded-full bg-white dark:bg-[#282A2D] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] text-[#007B83] dark:text-[#56C8D0] text-xs font-semibold gmap-shadow-lg inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+        >
+          <Search className="w-3.5 h-3.5" aria-hidden="true" />
+          {t(lang, 'searchThisArea')}
+        </button>
+      )}
+
       {/* Iconic Google Maps Bottom-Left Square "Layers" Thumbnail (Desktop) & Top-Right Ice-Cyan Circular Button (Mobile) */}
       <div
         ref={layersWrapRef}
-        className={`absolute right-3 top-[122px] md:right-auto md:top-auto md:left-4 md:bottom-6 ${
+        className={`absolute right-3 top-[116px] md:right-auto md:top-auto md:left-4 md:bottom-6 ${
           layersOpen ? 'z-[720]' : 'z-[430]'
         }`}
       >
@@ -913,7 +958,7 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
       </div>
 
       {/* Iconic Google Maps Bottom-Right My Location & Home Stack (Directly above Zoom +/-) */}
-      <div className="absolute right-3 top-[176px] md:top-auto md:bottom-[132px] z-[420] flex flex-col items-center gap-2">
+      <div className="absolute right-3 top-[166px] md:top-auto md:bottom-[132px] z-[420] flex flex-col items-center gap-1.5 md:gap-2">
         {homePlace && (
           <button
             type="button"
@@ -924,7 +969,7 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
             }}
             aria-label={`Center map on ${homePlace.label}`}
             title={`Center map on ${homePlace.label}`}
-            className="w-11 h-11 md:w-9 md:h-9 rounded-full md:rounded-lg bg-white dark:bg-[#282A2D] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] text-[#007B83] dark:text-[#56C8D0] gmap-shadow flex items-center justify-center transition-colors"
+            className="w-10 h-10 md:w-9 md:h-9 rounded-full md:rounded-lg bg-white dark:bg-[#282A2D] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] text-[#007B83] dark:text-[#56C8D0] gmap-shadow flex items-center justify-center transition-colors"
           >
             <Home className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -936,10 +981,10 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
           disabled={gpsBusy}
           aria-label={t(lang, 'recenterGps')}
           title={t(lang, 'recenterGps')}
-          className="w-11 h-11 md:w-9 md:h-9 rounded-full md:rounded-lg bg-white dark:bg-[#282A2D] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] text-[#5E6368] dark:text-[#E8EAED] gmap-shadow flex items-center justify-center transition-colors"
+          className="w-10 h-10 md:w-9 md:h-9 rounded-full md:rounded-lg bg-white dark:bg-[#282A2D] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] text-[#5E6368] dark:text-[#E8EAED] gmap-shadow flex items-center justify-center transition-colors"
         >
           <Crosshair
-            className={`w-5 h-5 md:w-4 md:h-4 ${userGps ? 'text-[#1A73E8] dark:text-[#60A5FA]' : ''} ${gpsBusy ? 'animate-spin' : ''}`}
+            className={`w-4.5 h-4.5 md:w-4 md:h-4 ${userGps ? 'text-[#1A73E8] dark:text-[#60A5FA]' : ''} ${gpsBusy ? 'animate-spin' : ''}`}
             aria-hidden="true"
           />
         </button>

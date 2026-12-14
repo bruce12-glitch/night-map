@@ -397,8 +397,21 @@ function buildRecommendation(
       `${candidate.nearbyHospitals.length} hospital/emergency point(s) nearby (nearest ${formatDistanceHuman(nearestHospitalMetres)}).`,
     );
   }
-  if (candidate.nearbyOpen24h.length > 0) {
-    whyRecommended.push(`${candidate.nearbyOpen24h.length} verified 24-hour establishment(s) along the corridor.`);
+  const support24hCount = candidate.nearbyOpen24h.length + candidate.nearbyPharmacies.length;
+  if (support24hCount > 0) {
+    if (candidate.nearbyOpen24h.length > 0 && candidate.nearbyPharmacies.length > 0) {
+      whyRecommended.push(
+        `${support24hCount} 24h / pharmacy support point(s) along the corridor (${candidate.nearbyOpen24h.length} 24-hour spot(s), ${candidate.nearbyPharmacies.length} pharmacy/pharmacies).`,
+      );
+    } else if (candidate.nearbyOpen24h.length > 0) {
+      whyRecommended.push(
+        `${candidate.nearbyOpen24h.length} verified 24-hour establishment(s) along the corridor.`,
+      );
+    } else {
+      whyRecommended.push(
+        `${candidate.nearbyPharmacies.length} pharmacy point(s) along the corridor.`,
+      );
+    }
   }
   if (accessibility.status === 'verified_step_free' || accessibility.status === 'likely_step_free') {
     whyRecommended.push(accessibility.summary);

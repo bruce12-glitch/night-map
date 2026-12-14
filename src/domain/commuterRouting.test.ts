@@ -18,6 +18,14 @@ import {
   parseSharedUrlParams,
 } from './shareLinks';
 import { TRANSLATIONS } from '../i18n/translations';
+import {
+  formatLocalizedDuration,
+  getLocalizedAccessibilityInfo,
+  getLocalizedLightingLabel,
+  getLocalizedRouteChoiceShortLabel,
+  getLocalizedSupportCountsLine,
+  getLocalizedWhyRecommended,
+} from '../i18n/routeLocalization';
 
 const SAMPLE_PROVENANCE = {
   source: 'OpenStreetMap Pedestrian Routing (OSRM)',
@@ -368,4 +376,82 @@ test('classifyCommuterRoutes prioritises verified step-free route when preferSte
   assert.equal(balanced.shortLabel, 'Step-free');
   assert.equal(balanced.stepFreeFriendly, true);
   assert.equal(balanced.accessibility.status, 'verified_step_free');
+});
+
+test('whyRecommended aligns 24h and pharmacy support totals and routeLocalization renders full Tamil copy', () => {
+  const candidate: CommuterRouteCandidate = {
+    id: 'c-support',
+    geometry: [
+      { lat: 13.0111, lng: 80.2358 },
+      { lat: 13.0091, lng: 80.2131 },
+    ],
+    distanceMetres: '1600',
+    durationSeconds: 1080,
+    documentedLitMetres: '1400',
+    unlitMetres: '0',
+    unknownLitMetres: '200',
+    stepFreeFriendly: true,
+    steps: [],
+    nearbyPolice: [
+      {
+        distanceMetres: '180',
+        point: {
+          id: 'p1',
+          name: 'Guindy Police',
+          category: 'police',
+          address: 'GST Rd',
+          openHours: '24/7',
+          position: { lat: 13.009, lng: 80.213 },
+          provenance: SAMPLE_PROVENANCE,
+        },
+      },
+    ],
+    nearbyHospitals: [],
+    nearbyPharmacies: [
+      {
+        distanceMetres: '140',
+        point: {
+          id: 'rx1',
+          name: 'MedPlus 24x7',
+          category: 'pharmacy',
+          address: 'Guindy',
+          openHours: '24/7',
+          position: { lat: 13.01, lng: 80.22 },
+          provenance: SAMPLE_PROVENANCE,
+        },
+      },
+    ],
+    nearbyOpen24h: [
+      {
+        distanceMetres: '210',
+        point: {
+          id: 'o1',
+          name: 'Guindy 24h Tea',
+          category: 'open_24h',
+          address: 'Guindy',
+          openHours: '24/7',
+          position: { lat: 13.01, lng: 80.221 },
+          provenance: SAMPLE_PROVENANCE,
+        },
+      },
+    ],
+    advisories: [],
+    provenance: SAMPLE_PROVENANCE,
+  };
+
+  const routes = classifyCommuterRoutes([candidate]);
+  const balanced = routes.find((r) => r.choiceKey === 'balanced')!;
+  assert.equal(balanced.supportCounts.open24h + balanced.supportCounts.pharmacies, 2);
+  assert.ok(balanced.whyRecommended.some((line) => line.includes('2 24h / pharmacy support point(s)')));
+
+  assert.equal(getLocalizedRouteChoiceShortLabel('ta', 'balanced', false), 'சமநிலை');
+  assert.equal(getLocalizedRouteChoiceShortLabel('ta', 'better_lit', false), 'விளக்கு வழி');
+  assert.equal(getLocalizedRouteChoiceShortLabel('ta', 'fastest', false), 'விரைவு');
+  assert.equal(formatLocalizedDuration('ta', balanced.durationMinutes), `${balanced.durationMinutes} நிமி`);
+  assert.equal(getLocalizedLightingLabel('ta', 'well_documented'), 'நல்ல தெருவிளக்கு வசதி');
+  assert.ok(getLocalizedAccessibilityInfo('ta', balanced.accessibility, true).label.length > 0);
+  const taCounts = getLocalizedSupportCountsLine('ta', balanced.supportCounts);
+  assert.ok(taCounts.includes('காவல்') && taCounts.includes('2 24மணி / மருந்தகம்'));
+  const taReasons = getLocalizedWhyRecommended('ta', balanced, false);
+  assert.ok(taReasons.some((line) => line.includes('2 24மணி / மருந்தக உதவி மையங்கள்')));
 });

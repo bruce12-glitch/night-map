@@ -21,6 +21,16 @@ import type {
   WeatherAdvisory,
 } from '../domain/commuterRouting';
 import { t, type Lang } from '../i18n/translations';
+import {
+  formatLocalizedDuration,
+  getLocalizedAccessibilityInfo,
+  getLocalizedLightingLabel,
+  getLocalizedOfflineLabel,
+  getLocalizedRouteChoiceShortLabel,
+  getLocalizedRouteChoiceTitle,
+  getLocalizedSupportCountsLine,
+  getLocalizedWhyRecommended,
+} from '../i18n/routeLocalization';
 
 interface RouteBottomSheetProps {
   lang: Lang;
@@ -67,15 +77,15 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
 
   const activeRoute = routes.find((r) => r.choiceKey === selectedChoice) ?? routes[0] ?? null;
 
-  const choiceLabel = (key: CommuterRouteChoice) => {
-    if (key === 'better_lit') return t(lang, 'choiceBetterLit');
-    if (key === 'fastest') return t(lang, 'choiceFastest');
-    return preferStepFree
-      ? lang === 'ta'
-        ? 'படியற்ற சமநிலை வழி'
-        : 'Accessible balanced route'
-      : t(lang, 'choiceBalanced');
-  };
+  const choiceLabel = (key: CommuterRouteChoice) =>
+    getLocalizedRouteChoiceTitle(lang, key, preferStepFree);
+
+  const activeAccInfo = activeRoute
+    ? getLocalizedAccessibilityInfo(lang, activeRoute.accessibility, activeRoute.stepFreeFriendly)
+    : null;
+  const activeReasons = activeRoute
+    ? getLocalizedWhyRecommended(lang, activeRoute, activeRoute.shortLabel === 'Step-free')
+    : [];
 
   const choiceIcon = (key: CommuterRouteChoice) => {
     if (key === 'better_lit') return <Lightbulb className="w-3.5 h-3.5" />;
@@ -101,9 +111,9 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
       data-testid="route-bottom-sheet"
       className={`md:hidden absolute left-0 right-0 bottom-0 z-[440] transition-all duration-200 ${
         sheetLevel === 'expanded'
-          ? 'max-h-[72dvh]'
+          ? 'max-h-[76dvh]'
           : sheetLevel === 'half'
-            ? 'max-h-[42dvh]'
+            ? 'max-h-[47dvh]'
             : 'max-h-[78px]'
       } flex flex-col rounded-t-[26px] bg-white dark:bg-[#1F2022] border-t border-[#DDE5E8] dark:border-[#3C4043] gmap-shadow-lg overflow-hidden`}
     >
@@ -122,7 +132,7 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
                 {activeRoute ? (
                   <>
                     <span className="text-[#007B83] dark:text-[#56C8D0] tabular-nums">
-                      {activeRoute.durationMinutes} min
+                      {formatLocalizedDuration(lang, activeRoute.durationMinutes)}
                     </span>{' '}
                     <span className="font-normal text-[#5E6368] dark:text-[#9AA0A6] tabular-nums">
                       ({formatDist(activeRoute.distanceMetres)})
@@ -134,17 +144,14 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
               </h2>
               {fromOfflineCache && (
                 <span className="text-[11px] font-medium text-[#007B83] dark:text-[#56C8D0]">
-                  · Offline
+                  {getLocalizedOfflineLabel(lang)}
                 </span>
               )}
             </div>
             {activeRoute && (
               <p className="text-xs text-[#5E6368] dark:text-[#9AA0A6] truncate">
                 {choiceLabel(activeRoute.choiceKey)} ·{' '}
-                {activeRoute.accessibility?.label ??
-                  (activeRoute.lightingStatus === 'well_documented'
-                    ? 'Well-lit streets'
-                    : 'Partial lighting data')}
+                {activeAccInfo?.label || getLocalizedLightingLabel(lang, activeRoute.lightingStatus)}
               </p>
             )}
           </div>
@@ -168,7 +175,7 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
 
       {/* Scrollable Sheet Body */}
       {sheetLevel !== 'collapsed' && (
-        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+        <div className="flex-1 overflow-y-auto px-4 py-3 pb-5 space-y-3">
           {loading && (
             <div className="py-5 text-center text-xs font-medium text-[#5E6368] dark:text-[#9AA0A6]">
               {t(lang, 'computingRoutes')}
@@ -205,9 +212,13 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
                   >
                     <div className="flex items-center gap-1 text-xs font-semibold">
                       {choiceIcon(route.choiceKey)}
-                      <span className="truncate">{route.shortLabel}</span>
+                      <span className="truncate">
+                        {getLocalizedRouteChoiceShortLabel(lang, route.choiceKey, route.shortLabel === 'Step-free')}
+                      </span>
                     </div>
-                    <span className="text-[11px] tabular-nums">{route.durationMinutes} min</span>
+                    <span className="text-[11px] tabular-nums">
+                      {formatLocalizedDuration(lang, route.durationMinutes)}
+                    </span>
                   </button>
                 );
               })}
@@ -280,86 +291,112 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
                     <Accessibility className="w-4 h-4 text-[#007B83] dark:text-[#56C8D0] shrink-0 mt-0.5" aria-hidden="true" />
                   )}
                   <div className="min-w-0">
-                    <div className="font-semibold">{activeRoute.accessibility.label}</div>
-                    <div className="mt-0.5 text-[#5E6368] dark:text-[#BDC1C6]">{activeRoute.accessibility.summary}</div>
+                    <div className="font-semibold">{activeAccInfo?.label}</div>
+                    <div className="mt-0.5 text-[#5E6368] dark:text-[#BDC1C6]">{activeAccInfo?.summary}</div>
                   </div>
                 </div>
               )}
 
-              {/* Clean Unboxed Route Highlights */}
-              <div className="space-y-1.5 pt-1">
-                <div className="text-xs font-semibold text-[#5E6368] dark:text-[#9AA0A6]">
-                  {t(lang, 'whyRecommended')}
-                </div>
-                <ul className="space-y-1 text-xs text-[#1F1F1F] dark:text-[#BDC1C6] leading-relaxed">
-                  {activeRoute.whyRecommended.map((reason, idx) => (
-                    <li key={idx} className="flex items-start gap-2">
-                      <span className="text-[#007B83] dark:text-[#56C8D0] font-bold">·</span>
-                      <span>{reason}</span>
-                    </li>
-                  ))}
-                </ul>
-                <div className="pt-1 text-[11px] text-[#5E6368] dark:text-[#9AA0A6]">
-                  {activeRoute.supportCounts.police} Police · {activeRoute.supportCounts.hospitals} Hospitals ·{' '}
-                  {activeRoute.supportCounts.open24h + activeRoute.supportCounts.pharmacies} 24h / Pharmacy
-                </div>
-              </div>
-
-              {/* Expanded Turn-by-Turn Steps */}
-              {sheetLevel === 'expanded' && activeRoute.steps.length > 0 && (
-                <div className="space-y-2 pt-2 border-t border-[#E3E8EC] dark:border-[#3C4043]">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#5E6368] dark:text-[#9AA0A6]">
-                    <Footprints className="w-3.5 h-3.5" aria-hidden="true" />
-                    {t(lang, 'turnByTurn')}
-                  </div>
-                  <ol className="space-y-2">
-                    {activeRoute.steps.slice(0, 14).map((step, i) => (
-                      <li key={i} className="flex items-start gap-2 text-xs">
-                        <span className="text-[#5E6368] dark:text-[#9AA0A6] tabular-nums font-semibold w-4 shrink-0">
-                          {i + 1}.
-                        </span>
-                        <div>
-                          <div className="font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
-                            {step.instruction}
-                          </div>
-                          <div className="text-[11px] text-[#5E6368] dark:text-[#9AA0A6] tabular-nums">
-                            {formatDist(step.distanceMetres)}
-                          </div>
-                          {step.barrierWarning && (
-                            <div className="text-[11px] font-medium text-[#B06000] dark:text-[#FDD663]">
-                              {step.barrierWarning}
-                            </div>
-                          )}
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              )}
-
-              {/* Data Sources */}
-              <div className="pt-2 border-t border-[#E3E8EC] dark:border-[#3C4043]">
-                <button
-                  type="button"
-                  onClick={() => setShowSources((p) => !p)}
-                  aria-expanded={showSources}
-                  className="w-full flex items-center justify-between text-xs font-medium text-[#5E6368] dark:text-[#9AA0A6] py-1"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Database className="w-3.5 h-3.5" aria-hidden="true" />
-                    {t(lang, 'dataSources')}
-                  </span>
-                  {showSources ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                </button>
-                {showSources && (
-                  <div className="mt-1.5 text-[11px] text-[#5E6368] dark:text-[#9AA0A6] space-y-1">
-                    <div>
-                      <strong>Routing:</strong> {activeRoute.provenance.source}
-                    </div>
-                    <div>{t(lang, 'transitAttribution')}</div>
-                  </div>
+              {/* Support Counts + Expand Details Trigger in Half State (Zero Mid-Bullet Clipping) */}
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-0.5 text-[11px] text-[#5E6368] dark:text-[#9AA0A6]">
+                <span>
+                  {getLocalizedSupportCountsLine(lang, activeRoute.supportCounts)}
+                </span>
+                {sheetLevel === 'half' && (
+                  <button
+                    type="button"
+                    onClick={() => setSheetLevel('expanded')}
+                    className="ml-auto shrink-0 inline-flex items-center gap-1 font-semibold text-[#007B83] dark:text-[#56C8D0]"
+                  >
+                    <span>{t(lang, 'viewDetailsAndSteps')}</span>
+                    <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                 )}
               </div>
+
+              {/* Expanded Route Highlights & Turn-by-Turn Steps */}
+              {sheetLevel === 'expanded' && (
+                <>
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-[#5E6368] dark:text-[#9AA0A6]">
+                        {t(lang, 'whyRecommended')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSheetLevel('half')}
+                        className="text-[11px] font-medium text-[#007B83] dark:text-[#56C8D0] inline-flex items-center gap-0.5"
+                      >
+                        {t(lang, 'hideDetails')}
+                        <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                    <ul className="space-y-1 text-xs text-[#1F1F1F] dark:text-[#BDC1C6] leading-relaxed">
+                      {activeReasons.map((reason, idx) => (
+                        <li key={idx} className="flex items-start gap-2">
+                          <span className="text-[#007B83] dark:text-[#56C8D0] font-bold">·</span>
+                          <span>{reason}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  {activeRoute.steps.length > 0 && (
+                    <div className="space-y-2 pt-2 border-t border-[#E3E8EC] dark:border-[#3C4043]">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#5E6368] dark:text-[#9AA0A6]">
+                        <Footprints className="w-3.5 h-3.5" aria-hidden="true" />
+                        {t(lang, 'turnByTurn')}
+                      </div>
+                      <ol className="space-y-2">
+                        {activeRoute.steps.slice(0, 14).map((step, i) => (
+                          <li key={i} className="flex items-start gap-2 text-xs">
+                            <span className="text-[#5E6368] dark:text-[#9AA0A6] tabular-nums font-semibold w-4 shrink-0">
+                              {i + 1}.
+                            </span>
+                            <div>
+                              <div className="font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
+                                {step.instruction}
+                              </div>
+                              <div className="text-[11px] text-[#5E6368] dark:text-[#9AA0A6] tabular-nums">
+                                {formatDist(step.distanceMetres)}
+                              </div>
+                              {step.barrierWarning && (
+                                <div className="text-[11px] font-medium text-[#B06000] dark:text-[#FDD663]">
+                                  {step.barrierWarning}
+                                </div>
+                              )}
+                            </div>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
+
+                  {/* Data Sources */}
+                  <div className="pt-2 border-t border-[#E3E8EC] dark:border-[#3C4043]">
+                    <button
+                      type="button"
+                      onClick={() => setShowSources((p) => !p)}
+                      aria-expanded={showSources}
+                      className="w-full flex items-center justify-between text-xs font-medium text-[#5E6368] dark:text-[#9AA0A6] py-1"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Database className="w-3.5 h-3.5" aria-hidden="true" />
+                        {t(lang, 'dataSources')}
+                      </span>
+                      {showSources ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                    </button>
+                    {showSources && (
+                      <div className="mt-1.5 text-[11px] text-[#5E6368] dark:text-[#9AA0A6] space-y-1">
+                        <div>
+                          <strong>Routing:</strong> {activeRoute.provenance.source}
+                        </div>
+                        <div>{t(lang, 'transitAttribution')}</div>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
             </>
           )}
         </div>

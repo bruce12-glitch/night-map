@@ -39,6 +39,16 @@ import {
 } from '../domain/commuterRouting';
 import type { LatLng } from '../domain/types';
 import { t, type Lang } from '../i18n/translations';
+import {
+  formatLocalizedDuration,
+  getLocalizedAccessibilityInfo,
+  getLocalizedLightingLabel,
+  getLocalizedOfflineLabel,
+  getLocalizedRouteChoiceShortLabel,
+  getLocalizedRouteChoiceTitle,
+  getLocalizedSupportCountsLine,
+  getLocalizedWhyRecommended,
+} from '../i18n/routeLocalization';
 import { commuterApi, type UnifiedPlaceResult } from '../lib/commuterApi';
 import type { SavedPlaceDoc } from '../lib/firestoreService';
 import type { SelectedLocation } from './LocationSearchBar';
@@ -255,11 +265,8 @@ export const ExploreDirectionsPanel: React.FC<ExploreDirectionsPanelProps> = ({
 
   const activeRoute = routes.find((r) => r.choiceKey === selectedChoice) ?? routes[0] ?? null;
 
-  const choiceLabel = (key: CommuterRouteChoice) => {
-    if (key === 'better_lit') return t(lang, 'choiceBetterLit');
-    if (key === 'fastest') return t(lang, 'choiceFastest');
-    return preferStepFree ? (lang === 'ta' ? 'படியற்ற சமநிலை வழி' : 'Accessible balanced route') : t(lang, 'choiceBalanced');
-  };
+  const choiceLabel = (key: CommuterRouteChoice) =>
+    getLocalizedRouteChoiceTitle(lang, key, preferStepFree);
 
   const choiceIcon = (key: CommuterRouteChoice) => {
     if (key === 'better_lit') return <Lightbulb className="w-4 h-4" aria-hidden="true" />;
@@ -309,23 +316,40 @@ export const ExploreDirectionsPanel: React.FC<ExploreDirectionsPanelProps> = ({
                 aria-label={t(lang, 'originPlaceholder')}
                 placeholder={t(lang, 'originPlaceholder')}
                 value={activeField === 'origin' ? queryText : origin.label}
-                onFocus={() => {
+                onFocus={(e) => {
                   setActiveField('origin');
-                  setQueryText('');
+                  setQueryText(origin.label);
+                  const el = e.currentTarget;
+                  requestAnimationFrame(() => el.select());
                 }}
                 onChange={(e) => setQueryText(e.target.value)}
-                className="w-full h-10 pl-3 pr-9 rounded-lg border border-[#DDE5E8] dark:border-[#5F6368] bg-white dark:bg-[#282A2D] text-[13.5px] font-medium text-[#1F1F1F] dark:text-[#E8EAED] placeholder:text-[#5E6368] dark:placeholder:text-[#9AA0A6] focus:outline-none focus:border-[#007B83] dark:focus:border-[#56C8D0] focus:ring-1 focus:ring-[#007B83] dark:focus:ring-[#56C8D0] transition-colors"
+                className={`w-full h-10 pl-3 ${
+                  activeField === 'origin' && queryText ? 'pr-16' : 'pr-9'
+                } rounded-lg border border-[#DDE5E8] dark:border-[#5F6368] bg-white dark:bg-[#282A2D] text-[13.5px] font-medium text-[#1F1F1F] dark:text-[#E8EAED] placeholder:text-[#5E6368] dark:placeholder:text-[#9AA0A6] focus:outline-none focus:border-[#007B83] dark:focus:border-[#56C8D0] focus:ring-1 focus:ring-[#007B83] dark:focus:ring-[#56C8D0] transition-colors`}
               />
-              <button
-                type="button"
-                onClick={onUseCurrentLocation}
-                disabled={gpsBusy}
-                aria-label={t(lang, 'useMyLocation')}
-                title={t(lang, 'useMyLocation')}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 w-7 rounded-full hover:bg-[#F2F5F7] dark:hover:bg-[#3C4043] flex items-center justify-center text-[#007B83] dark:text-[#56C8D0] transition-colors"
-              >
-                <LocateFixed className={`w-4 h-4 ${gpsBusy ? 'animate-spin' : ''}`} />
-              </button>
+              <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                {activeField === 'origin' && queryText && (
+                  <button
+                    type="button"
+                    onClick={() => setQueryText('')}
+                    aria-label={t(lang, 'clearInput')}
+                    title={t(lang, 'clearInput')}
+                    className="h-7 w-7 rounded-full hover:bg-[#F2F5F7] dark:hover:bg-[#3C4043] flex items-center justify-center text-[#5E6368] dark:text-[#9AA0A6] transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onUseCurrentLocation}
+                  disabled={gpsBusy}
+                  aria-label={t(lang, 'useMyLocation')}
+                  title={t(lang, 'useMyLocation')}
+                  className="h-7 w-7 rounded-full hover:bg-[#F2F5F7] dark:hover:bg-[#3C4043] flex items-center justify-center text-[#007B83] dark:text-[#56C8D0] transition-colors"
+                >
+                  <LocateFixed className={`w-4 h-4 ${gpsBusy ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
             </div>
 
             <div className="relative">
@@ -334,25 +358,41 @@ export const ExploreDirectionsPanel: React.FC<ExploreDirectionsPanelProps> = ({
                 aria-label={t(lang, 'searchPlaceholder')}
                 placeholder={t(lang, 'searchPlaceholder')}
                 value={activeField === 'destination' ? queryText : destination.label}
-                onFocus={() => {
+                onFocus={(e) => {
                   setActiveField('destination');
-                  setQueryText('');
+                  setQueryText(destination.label);
+                  const el = e.currentTarget;
+                  requestAnimationFrame(() => el.select());
                 }}
                 onChange={(e) => setQueryText(e.target.value)}
-                className="w-full h-10 pl-3 pr-9 rounded-lg border border-[#DDE5E8] dark:border-[#5F6368] bg-white dark:bg-[#282A2D] text-[13.5px] font-medium text-[#1F1F1F] dark:text-[#E8EAED] placeholder:text-[#5E6368] dark:placeholder:text-[#9AA0A6] focus:outline-none focus:border-[#007B83] dark:focus:border-[#56C8D0] focus:ring-1 focus:ring-[#007B83] dark:focus:ring-[#56C8D0] transition-colors"
+                className="w-full h-10 pl-3 pr-14 rounded-lg border border-[#DDE5E8] dark:border-[#5F6368] bg-white dark:bg-[#282A2D] text-[13.5px] font-medium text-[#1F1F1F] dark:text-[#E8EAED] placeholder:text-[#5E6368] dark:placeholder:text-[#9AA0A6] focus:outline-none focus:border-[#007B83] dark:focus:border-[#56C8D0] focus:ring-1 focus:ring-[#007B83] dark:focus:ring-[#56C8D0] transition-colors"
               />
               {activeField ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveField(null);
-                    setQueryText('');
-                  }}
-                  aria-label={t(lang, 'close')}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 w-7 rounded-full hover:bg-[#F2F5F7] dark:hover:bg-[#3C4043] flex items-center justify-center text-[#5E6368] dark:text-[#9AA0A6]"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                  {activeField === 'destination' && queryText && (
+                    <button
+                      type="button"
+                      onClick={() => setQueryText('')}
+                      aria-label={t(lang, 'clearInput')}
+                      title={t(lang, 'clearInput')}
+                      className="h-7 w-7 rounded-full hover:bg-[#F2F5F7] dark:hover:bg-[#3C4043] flex items-center justify-center text-[#5E6368] dark:text-[#9AA0A6]"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveField(null);
+                      setQueryText('');
+                    }}
+                    aria-label={t(lang, 'close')}
+                    title={t(lang, 'close')}
+                    className="h-7 w-7 rounded-full hover:bg-[#F2F5F7] dark:hover:bg-[#3C4043] flex items-center justify-center text-[#5E6368] dark:text-[#9AA0A6]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               ) : (
                 <Search
                   className="w-4 h-4 text-[#5E6368] dark:text-[#9AA0A6] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -377,7 +417,7 @@ export const ExploreDirectionsPanel: React.FC<ExploreDirectionsPanelProps> = ({
         {/* Saved Places Quick-Access Strip & Step-free / Share Controls (when not searching) */}
         {!activeField && (
           <div className="mt-2.5 space-y-2">
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
               {!homePlace && (
                 <button
                   type="button"
@@ -451,7 +491,7 @@ export const ExploreDirectionsPanel: React.FC<ExploreDirectionsPanelProps> = ({
 
         {/* Category Filter Tabs when actively searching */}
         {activeField && (
-          <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-1">
+          <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
             {filterButtons.map((fb) => (
               <button
                 key={fb.id}
@@ -567,10 +607,12 @@ export const ExploreDirectionsPanel: React.FC<ExploreDirectionsPanelProps> = ({
                 >
                   <div className="flex items-center gap-1 text-xs font-semibold">
                     {choiceIcon(route.choiceKey)}
-                    <span className="truncate">{route.shortLabel}</span>
+                    <span className="truncate">
+                      {getLocalizedRouteChoiceShortLabel(lang, route.choiceKey, route.shortLabel === 'Step-free')}
+                    </span>
                   </div>
                   <span className="text-[11px] tabular-nums font-medium">
-                    {route.durationMinutes} min
+                    {formatLocalizedDuration(lang, route.durationMinutes)}
                   </span>
                 </button>
               );
@@ -598,6 +640,16 @@ export const ExploreDirectionsPanel: React.FC<ExploreDirectionsPanelProps> = ({
           {!loading &&
             routes.map((route) => {
               const isSelected = route.choiceKey === selectedChoice;
+              const accInfo = getLocalizedAccessibilityInfo(
+                lang,
+                route.accessibility,
+                route.stepFreeFriendly,
+              );
+              const localizedReasons = getLocalizedWhyRecommended(
+                lang,
+                route,
+                route.shortLabel === 'Step-free',
+              );
               return (
                 <div
                   key={route.choiceKey}
@@ -628,22 +680,17 @@ export const ExploreDirectionsPanel: React.FC<ExploreDirectionsPanelProps> = ({
                         </span>
                         {fromOfflineCache && isSelected && (
                           <span className="text-[11px] font-medium text-[#007B83] dark:text-[#56C8D0]">
-                            · Offline
+                            {getLocalizedOfflineLabel(lang)}
                           </span>
                         )}
                       </div>
                       <div className="text-xs text-[#5E6368] dark:text-[#9AA0A6] pl-6">
-                        {route.lightingStatus === 'well_documented'
-                          ? 'Well-lit streets'
-                          : route.lightingStatus === 'partially_documented'
-                            ? 'Partial lighting data'
-                            : 'Limited lighting data'}
+                        {getLocalizedLightingLabel(lang, route.lightingStatus)}
                         {' · '}
-                        {route.accessibility?.label ?? (route.stepFreeFriendly ? 'No mapped stairs' : 'Check stairs')}
+                        {accInfo.label}
                       </div>
                       <div className="text-[11.5px] text-[#5E6368] dark:text-[#9AA0A6] pl-6">
-                        {route.supportCounts.police} Police · {route.supportCounts.hospitals} Hospitals ·{' '}
-                        {route.supportCounts.open24h + route.supportCounts.pharmacies} 24h
+                        {getLocalizedSupportCountsLine(lang, route.supportCounts)}
                       </div>
                     </div>
 
@@ -655,7 +702,7 @@ export const ExploreDirectionsPanel: React.FC<ExploreDirectionsPanelProps> = ({
                             : 'text-[#1F1F1F] dark:text-[#E8EAED]'
                         }`}
                       >
-                        {route.durationMinutes} min
+                        {formatLocalizedDuration(lang, route.durationMinutes)}
                       </div>
                       <div className="text-xs text-[#5E6368] dark:text-[#9AA0A6] tabular-nums">
                         {formatDist(route.distanceMetres)}
@@ -701,8 +748,8 @@ export const ExploreDirectionsPanel: React.FC<ExploreDirectionsPanelProps> = ({
                             <Accessibility className="w-4 h-4 text-[#007B83] dark:text-[#56C8D0] shrink-0 mt-0.5" aria-hidden="true" />
                           )}
                           <div className="min-w-0">
-                            <div className="font-semibold">{route.accessibility.label}</div>
-                            <div className="mt-0.5 text-[#5E6368] dark:text-[#BDC1C6] leading-snug">{route.accessibility.summary}</div>
+                            <div className="font-semibold">{accInfo.label}</div>
+                            <div className="mt-0.5 text-[#5E6368] dark:text-[#BDC1C6] leading-snug">{accInfo.summary}</div>
                           </div>
                         </div>
                       )}
@@ -713,7 +760,7 @@ export const ExploreDirectionsPanel: React.FC<ExploreDirectionsPanelProps> = ({
                           {t(lang, 'whyRecommended')}
                         </div>
                         <ul className="space-y-1 text-[12.5px] text-[#1F1F1F] dark:text-[#BDC1C6] leading-relaxed">
-                          {route.whyRecommended.map((reason, idx) => (
+                          {localizedReasons.map((reason, idx) => (
                             <li key={idx} className="flex items-start gap-2">
                               <span className="text-[#007B83] dark:text-[#56C8D0] font-bold">·</span>
                               <span>{reason}</span>

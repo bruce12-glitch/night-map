@@ -237,11 +237,24 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
   ];
 
   return (
-    <div
-      ref={wrapperRef}
-      aria-label={t(lang, 'searchSectionTitle')}
-      className="md:hidden absolute top-3 left-3 right-3 z-[450] space-y-2"
-    >
+    <>
+      {(expanded || activeField) && (
+        <div
+          aria-hidden="true"
+          onClick={() => {
+            setActiveField(null);
+            setExpanded(false);
+          }}
+          className="md:hidden fixed inset-0 z-[530] bg-black/25 backdrop-blur-[1px]"
+        />
+      )}
+      <div
+        ref={wrapperRef}
+        aria-label={t(lang, 'searchSectionTitle')}
+        className={`md:hidden absolute top-3 left-3 right-3 ${
+          expanded || activeField ? 'z-[550]' : 'z-[450]'
+        } space-y-2`}
+      >
       {/* Floating Google Maps Search Pill */}
       <div
         className={`${
@@ -256,7 +269,7 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
               onClick={() => {
                 setExpanded(true);
                 setActiveField('destination');
-                setQueryText('');
+                setQueryText(destination.label);
               }}
               className="flex-1 min-w-0 px-2 py-1 text-left"
               aria-label={t(lang, 'searchPlaceholder')}
@@ -312,22 +325,38 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
                     aria-label={t(lang, 'originPlaceholder')}
                     placeholder={t(lang, 'originPlaceholder')}
                     value={activeField === 'origin' ? queryText : origin.label}
-                    onFocus={() => {
+                    onFocus={(e) => {
                       setActiveField('origin');
-                      setQueryText('');
+                      setQueryText(origin.label);
+                      const el = e.currentTarget;
+                      requestAnimationFrame(() => el.select());
                     }}
                     onChange={(e) => setQueryText(e.target.value)}
-                    className="w-full h-10 pl-3 pr-9 rounded-lg border border-[#DDE5E8] dark:border-[#5F6368] bg-white dark:bg-[#1F2022] text-sm text-[#1F1F1F] dark:text-[#E8EAED] focus:outline-none focus:border-[#007B83]"
+                    className={`w-full h-10 pl-3 ${
+                      activeField === 'origin' && queryText ? 'pr-16' : 'pr-9'
+                    } rounded-lg border border-[#DDE5E8] dark:border-[#5F6368] bg-white dark:bg-[#1F2022] text-sm text-[#1F1F1F] dark:text-[#E8EAED] focus:outline-none focus:border-[#007B83]`}
                   />
-                  <button
-                    type="button"
-                    onClick={onUseCurrentLocation}
-                    disabled={gpsBusy}
-                    aria-label={t(lang, 'useMyLocation')}
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 w-7 rounded-full flex items-center justify-center text-[#007B83] dark:text-[#56C8D0]"
-                  >
-                    <LocateFixed className={`w-4 h-4 ${gpsBusy ? 'animate-spin' : ''}`} />
-                  </button>
+                  <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                    {activeField === 'origin' && queryText && (
+                      <button
+                        type="button"
+                        onClick={() => setQueryText('')}
+                        aria-label={t(lang, 'clearInput')}
+                        className="h-7 w-7 rounded-full hover:bg-[#F2F5F7] dark:hover:bg-[#3C4043] flex items-center justify-center text-[#5E6368] dark:text-[#9AA0A6]"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onUseCurrentLocation}
+                      disabled={gpsBusy}
+                      aria-label={t(lang, 'useMyLocation')}
+                      className="h-7 w-7 rounded-full flex items-center justify-center text-[#007B83] dark:text-[#56C8D0]"
+                    >
+                      <LocateFixed className={`w-4 h-4 ${gpsBusy ? 'animate-spin' : ''}`} />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="relative">
@@ -336,13 +365,27 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
                     aria-label={t(lang, 'searchPlaceholder')}
                     placeholder={t(lang, 'searchPlaceholder')}
                     value={activeField === 'destination' ? queryText : destination.label}
-                    onFocus={() => {
+                    onFocus={(e) => {
                       setActiveField('destination');
-                      setQueryText('');
+                      setQueryText(destination.label);
+                      const el = e.currentTarget;
+                      requestAnimationFrame(() => el.select());
                     }}
                     onChange={(e) => setQueryText(e.target.value)}
-                    className="w-full h-10 pl-3 pr-3 rounded-lg border border-[#DDE5E8] dark:border-[#5F6368] bg-white dark:bg-[#1F2022] text-sm text-[#1F1F1F] dark:text-[#E8EAED] focus:outline-none focus:border-[#007B83]"
+                    className={`w-full h-10 pl-3 ${
+                      activeField === 'destination' && queryText ? 'pr-9' : 'pr-3'
+                    } rounded-lg border border-[#DDE5E8] dark:border-[#5F6368] bg-white dark:bg-[#1F2022] text-sm text-[#1F1F1F] dark:text-[#E8EAED] focus:outline-none focus:border-[#007B83]`}
                   />
+                  {activeField === 'destination' && queryText && (
+                    <button
+                      type="button"
+                      onClick={() => setQueryText('')}
+                      aria-label={t(lang, 'clearInput')}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 w-7 rounded-full hover:bg-[#F2F5F7] dark:hover:bg-[#3C4043] flex items-center justify-center text-[#5E6368] dark:text-[#9AA0A6]"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -356,7 +399,7 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
               {filterButtons.map((fb) => (
                 <button
                   key={fb.id}
@@ -452,7 +495,7 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
 
       {/* Horizontal Google Maps White Action & Nearby Category Chips */}
       {!activeField && (
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
           {homePlace ? (
             <div className="inline-flex items-center rounded-full bg-white dark:bg-[#282A2D] gmap-shadow overflow-hidden shrink-0">
               <button
@@ -537,6 +580,7 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
           </button>
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 };
