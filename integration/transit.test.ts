@@ -80,6 +80,19 @@ test('openTransit verifies checksum and serves /api/v1/transit/stops queries', a
     const nearby = transit.findNearby(13.00828, 80.21249, 0.01) as Array<{ id: string }>;
     assert.ok(nearby.length > 0);
     assert.ok(nearby.some((p) => p.id === 'suburban:STN_GDY'));
+
+    // Regression: Central/North Chennai queries (Panagal Park 13.0418, 80.2341) must return nearest stops in all directions, not southern edge cutoffs
+    const panagal = transit.findNearby(13.0418, 80.2341, 0.022) as Array<{
+      id: string;
+      lat: number;
+      lng: number;
+    }>;
+    assert.ok(panagal.length > 0);
+    assert.ok(
+      Math.abs(panagal[0].lat - 13.0418) < 0.006 && Math.abs(panagal[0].lng - 80.2341) < 0.006,
+      'First returned transit stop must be closest to query point',
+    );
+    assert.ok(panagal.some((p) => p.lat >= 13.0418), 'Must include stops at or north of center latitude');
   } finally {
     transit.close();
   }

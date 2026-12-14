@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Home, LocateFixed, MapPin, Navigation, Search, Trash2, X } from 'lucide-react';
 import { commuterApi, type UnifiedPlaceResult } from '../lib/commuterApi';
+import { formatUserFacingError } from '../lib/firebase';
 import type { SavedPlaceDoc } from '../lib/firestoreService';
 import type { LatLng } from '../domain/types';
 import { t, type Lang } from '../i18n/translations';
@@ -46,14 +47,21 @@ export const SetHomeModal: React.FC<SetHomeModalProps> = ({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
-    setLabel(homePlace?.label || 'Home');
-    setAddress(homePlace?.address || '');
-    setCoords(homePlace ? { lat: homePlace.lat, lng: homePlace.lng } : userGps ?? currentCenter);
-    setSearchQuery('');
-    setError(null);
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      setLabel(homePlace?.label || 'Home');
+      setAddress(homePlace?.address || '');
+      setCoords(homePlace ? { lat: homePlace.lat, lng: homePlace.lng } : userGps ?? currentCenter);
+      setSearchQuery('');
+      setError(null);
+    }
   }, [open, homePlace, userGps, currentCenter]);
 
   useEffect(() => {
@@ -115,7 +123,19 @@ export const SetHomeModal: React.FC<SetHomeModalProps> = ({
       });
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save Home right now.');
+      setError(formatUserFacingError(err, 'Unable to save Home right now.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRemoveHome = async (id: string) => {
+    setError(null);
+    setSaving(true);
+    try {
+      await onDeleteHome(id);
+    } catch (err) {
+      setError(formatUserFacingError(err, 'Unable to remove saved Home right now.'));
     } finally {
       setSaving(false);
     }
@@ -182,9 +202,10 @@ export const SetHomeModal: React.FC<SetHomeModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => void onDeleteHome(homePlace.id)}
+                disabled={saving}
+                onClick={() => void handleRemoveHome(homePlace.id)}
                 aria-label="Remove saved Home"
-                className="h-9 w-9 rounded-full hover:bg-[#FCE8E6] dark:hover:bg-[#D93025]/20 text-[#5E6368] hover:text-[#D93025] flex items-center justify-center"
+                className="h-9 w-9 rounded-full hover:bg-[#FCE8E6] dark:hover:bg-[#D93025]/20 text-[#5E6368] hover:text-[#D93025] flex items-center justify-center disabled:opacity-50"
               >
                 <Trash2 className="w-4 h-4" />
               </button>

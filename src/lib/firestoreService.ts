@@ -112,8 +112,24 @@ function makeDocId(prefix: string): string {
   return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
 }
 
+function makeShareCode(): string {
+  const raw =
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase()
+      : Math.random().toString(36).slice(2, 10).toUpperCase();
+  return `NW-${raw}`;
+}
+
 function clampStr(v: string, max: number): string {
   return v.trim().slice(0, max);
+}
+
+function requireVerifiedUid(actionLabel: string): string {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    throw new Error(`Sign in with a verified Google account to ${actionLabel}.`);
+  }
+  return user.uid;
 }
 
 export async function ensureUserProfile(
@@ -130,7 +146,7 @@ export async function ensureUserProfile(
     if (!snap.exists()) {
       const payload = {
         uid,
-        displayName: clampStr(displayName || 'Commuter', 80),
+        displayName: clampStr(displayName, 80) || 'Commuter',
         preferredLanguage,
         themePreference,
         createdAt: serverTimestamp(),
@@ -166,7 +182,9 @@ export async function updateUserPreferences(
   const path = `users/${uid}`;
   try {
     const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
-    if (updates.displayName !== undefined) payload.displayName = clampStr(updates.displayName || 'Commuter', 80);
+    if (updates.displayName !== undefined) {
+      payload.displayName = clampStr(updates.displayName, 80) || 'Commuter';
+    }
     if (updates.preferredLanguage !== undefined) payload.preferredLanguage = updates.preferredLanguage;
     if (updates.themePreference !== undefined) payload.themePreference = updates.themePreference;
     await updateDoc(doc(db, 'users', uid), payload);
@@ -186,11 +204,12 @@ export async function loadPrivateContact(uid: string): Promise<UserPrivateDoc | 
 }
 
 export async function savePrivateContact(
-  uid: string,
+  _uid: string,
   email: string,
   emergencyContactName: string,
   emergencyContactPhone: string,
 ): Promise<void> {
+  const uid = requireVerifiedUid('save private emergency contacts');
   const path = `users/${uid}/private/contact`;
   try {
     const ref = doc(db, 'users', uid, 'private', 'contact');
@@ -233,9 +252,10 @@ export async function listSavedPlaces(uid: string): Promise<SavedPlaceDoc[]> {
 }
 
 export async function createSavedPlace(
-  uid: string,
+  _uid: string,
   place: { label: string; category: SavedPlaceCategory; address: string; lat: number; lng: number },
 ): Promise<SavedPlaceDoc> {
+  const uid = requireVerifiedUid('save places to your account');
   const placeId = makeDocId('place');
   const path = `users/${uid}/savedPlaces/${placeId}`;
   try {
@@ -264,7 +284,8 @@ export async function createSavedPlace(
   }
 }
 
-export async function removeSavedPlace(uid: string, placeId: string): Promise<void> {
+export async function removeSavedPlace(_uid: string, placeId: string): Promise<void> {
+  const uid = requireVerifiedUid('remove saved places');
   const path = `users/${uid}/savedPlaces/${placeId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'savedPlaces', placeId));
@@ -282,10 +303,9 @@ export async function startCloudJourney(input: {
   destinationLat: number;
   destinationLng: number;
 }): Promise<LiveJourneyDoc> {
-  const uid = auth.currentUser?.uid;
-  if (!uid) throw new Error('Sign in to start cloud-synced live journey tracking.');
+  const uid = requireVerifiedUid('start cloud-synced live journey tracking');
   const journeyId = makeDocId('jrn');
-  const shareCode = makeDocId('NW').slice(0, 14);
+  const shareCode = makeShareCode();
   const path = `liveJourneys/${journeyId}`;
   try {
     const payload = {
@@ -315,6 +335,7 @@ export async function updateCloudJourneyPosition(
   lng: number,
   status?: JourneyStatus,
 ): Promise<void> {
+  requireVerifiedUid('update your live journey status');
   const path = `liveJourneys/${journeyId}`;
   try {
     const payload: Record<string, unknown> = {
@@ -332,6 +353,7 @@ export async function updateCloudJourneyPosition(
 export function subscribeMyJourneys(
   uid: string,
   onData: (journeys: LiveJourneyDoc[]) => void,
+  onError?: (err: Error) => void,
 ): () => void {
   const path = 'liveJourneys';
   const q = query(collection(db, path), where('ownerId', '==', uid), limit(20));
@@ -343,7 +365,10 @@ export function subscribeMyJourneys(
         .sort((a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0));
       onData(list);
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, path),
+    (error) => {
+      console.error('Firestore liveJourneys listener error:', error.message);
+      onError?.(error);
+    },
   );
 }
 
@@ -390,14 +415,13 @@ export async function submitCommunityReport(input: {
   lng: number;
   gpsVerified: boolean;
 }): Promise<CommunityReportDoc> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Sign in with Google to submit a verified community report.');
+  const uid = requireVerifiedUid('submit a verified community report');
   const reportId = makeDocId('rep');
   const path = `communityReports/${reportId}`;
   try {
     const payload = {
-      authorId: user.uid,
-      authorLabel: clampStr(user.displayName || 'Chennai Commuter', 80),
+      authorId: uid,
+      authorLabel: clampStr(auth.currentUser?.displayName ?? '', 80) || 'Chennai Commuter',
       category: input.category,
       areaName: clampStr(input.areaName, 120),
       description: clampStr(input.description, 400),
@@ -444,13 +468,12 @@ export async function submitAreaRating(input: {
   lat: number;
   lng: number;
 }): Promise<AreaRatingDoc> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Sign in with Google to rate street conditions.');
+  const uid = requireVerifiedUid('rate street conditions');
   const ratingId = makeDocId('rat');
   const path = `areaRatings/${ratingId}`;
   try {
     const payload = {
-      authorId: user.uid,
+      authorId: uid,
       areaName: clampStr(input.areaName, 120),
       lightingQuality: input.lightingQuality,
       footpathQuality: input.footpathQuality,

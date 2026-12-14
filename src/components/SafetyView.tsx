@@ -21,6 +21,7 @@ import {
   type CommunityReportDoc,
   type ReportKind,
 } from '../lib/firestoreService';
+import { formatUserFacingError } from '../lib/firebase';
 import { t, type Lang } from '../i18n/translations';
 
 interface SafetyViewProps {
@@ -65,6 +66,13 @@ export const SafetyView: React.FC<SafetyViewProps> = ({
 
   const [modQueue, setModQueue] = useState<CommunityReportDoc[]>([]);
   const [modBusyId, setModBusyId] = useState<string | null>(null);
+  const [modError, setModError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!gpsVerified) {
+      setReportPos(currentPos);
+    }
+  }, [currentPos.lat, currentPos.lng, gpsVerified]);
 
   useEffect(() => {
     if (!isModerator) {
@@ -77,14 +85,23 @@ export const SafetyView: React.FC<SafetyViewProps> = ({
   }, [isModerator, verifiedReports.length]);
 
   const handleVerifyGps = () => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setSubmitError('GPS geolocation is not supported in this browser.');
+      return;
+    }
+    setSubmitError(null);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setReportPos({ lat: pos.coords.latitude, lng: pos.coords.longitude });
         setGpsVerified(true);
       },
-      () => {
+      (err) => {
         setGpsVerified(false);
+        setSubmitError(
+          err.code === 1
+            ? 'Location access blocked — enable browser GPS or submit with your selected map point.'
+            : 'Unable to lock GPS right now. Using your selected map location instead.',
+        );
       },
       { enableHighAccuracy: true, timeout: 10000 },
     );
@@ -118,7 +135,7 @@ export const SafetyView: React.FC<SafetyViewProps> = ({
         setModQueue(updated);
       }
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Unable to submit report.');
+      setSubmitError(formatUserFacingError(err, 'Unable to submit report.'));
     } finally {
       setSubmitting(false);
     }
@@ -129,6 +146,7 @@ export const SafetyView: React.FC<SafetyViewProps> = ({
     status: 'verified' | 'resolved' | 'dismissed',
   ) => {
     setModBusyId(reportId);
+    setModError(null);
     try {
       await moderateCommunityReport(
         reportId,
@@ -142,6 +160,8 @@ export const SafetyView: React.FC<SafetyViewProps> = ({
       const updated = await listAllReportsForModerator();
       setModQueue(updated);
       onReportsChanged();
+    } catch (err) {
+      setModError(formatUserFacingError(err, 'Unable to update report status.'));
     } finally {
       setModBusyId(null);
     }
@@ -307,6 +327,10 @@ export const SafetyView: React.FC<SafetyViewProps> = ({
             </h2>
             <span className="text-[12px] font-medium text-[#007B83] dark:text-[#56C8D0]">{modQueue.length} total</span>
           </div>
+
+          {modError && (
+            <p className="text-[12px] text-[#D93025] dark:text-[#F28B82]">{modError}</p>
+          )}
 
           {modQueue.length === 0 ? (
             <p className="text-[12px] text-[#5E6368] dark:text-[#9AA0A6]">No community reports in queue.</p>

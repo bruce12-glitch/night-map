@@ -122,9 +122,9 @@ export function evaluateRouteSafetyBreakdown(
     }
   }
 
-  // Aggregate live community area safety ratings for matching segments or zones
-  const relevantRatings = ctx.ratings.filter(
-    (r) => (r.segmentId && segmentIdSet.has(r.segmentId)) || zoneIdSet.has(r.zoneId),
+  // Aggregate live community area safety ratings: segment-specific ratings apply only to their matching segment
+  const relevantRatings = ctx.ratings.filter((r) =>
+    r.segmentId ? segmentIdSet.has(r.segmentId) : zoneIdSet.has(r.zoneId),
   );
   let communityRatingAvg: string | null = null;
   let communityAdjustment = new Decimal(0);
@@ -267,32 +267,40 @@ export function evaluateRouteSafetyBreakdown(
 }
 
 /**
- * Compute minimum Haversine distance (metres) from a live GPS point to any vertex/midpoint on a route polyline.
+ * Compute continuous minimum Haversine distance (metres) from a live GPS point to any segment along a route polyline.
  */
 export function computeMinDistanceToRouteMetres(point: LatLng, routeGeometry: LatLng[]): string {
   if (routeGeometry.length === 0) return '0.0';
-  let best = new Decimal('999999.0');
+  let best: Decimal | null = null;
 
   for (let i = 0; i < routeGeometry.length; i++) {
-    const dVertex = new Decimal(haversineMetres(point, routeGeometry[i]));
-    if (dVertex.lt(best)) best = dVertex;
+    const a = routeGeometry[i];
+    const dVertex = new Decimal(haversineMetres(point, a));
+    if (!best || dVertex.lt(best)) best = dVertex;
 
     if (i < routeGeometry.length - 1) {
-      const a = routeGeometry[i];
       const b = routeGeometry[i + 1];
-      // Check 3 interpolated points along each polyline segment for accurate corridor deviation
-      for (const frac of [0.25, 0.5, 0.75]) {
-        const interp: LatLng = {
-          lat: a.lat + (b.lat - a.lat) * frac,
-          lng: a.lng + (b.lng - a.lng) * frac,
-        };
-        const dSeg = new Decimal(haversineMetres(point, interp));
-        if (dSeg.lt(best)) best = dSeg;
+      const cosLat = Math.cos(((a.lat + b.lat) / 2) * (Math.PI / 180));
+      const dx = (b.lng - a.lng) * cosLat;
+      const dy = b.lat - a.lat;
+      const lenSq = dx * dx + dy * dy;
+      if (lenSq > 0) {
+        const px = (point.lng - a.lng) * cosLat;
+        const py = point.lat - a.lat;
+        const t = Math.max(0, Math.min(1, (px * dx + py * dy) / lenSq));
+        if (t > 0 && t < 1) {
+          const proj: LatLng = {
+            lat: a.lat + (b.lat - a.lat) * t,
+            lng: a.lng + (b.lng - a.lng) * t,
+          };
+          const dSeg = new Decimal(haversineMetres(point, proj));
+          if (!best || dSeg.lt(best)) best = dSeg;
+        }
       }
     }
   }
 
-  return best.toDecimalPlaces(1, Decimal.ROUND_HALF_EVEN).toFixed(1);
+  return (best ?? new Decimal(0)).toDecimalPlaces(1, Decimal.ROUND_HALF_EVEN).toFixed(1);
 }
 
 /**

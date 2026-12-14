@@ -28,10 +28,40 @@ interface OverpassStreetContext {
   extraInfra: NearbyInfrastructurePoint[];
 }
 
+const MAX_CACHE_ENTRIES = 350;
 const routeCache = new Map<string, CacheEntry<CommuterRouteRecommendation[]>>();
 const weatherCache = new Map<string, CacheEntry<WeatherAdvisory>>();
 const overpassCache = new Map<string, CacheEntry<OverpassStreetContext>>();
 const nearbyOverpassCache = new Map<string, CacheEntry<NearbyInfrastructurePoint[]>>();
+
+function setBoundedCache<T>(
+  map: Map<string, CacheEntry<T>>,
+  key: string,
+  value: T,
+  ttlMs: number,
+  maxEntries = MAX_CACHE_ENTRIES,
+): void {
+  const now = Date.now();
+  map.delete(key);
+  map.set(key, { value, expiresAt: now + ttlMs });
+  if (map.size > maxEntries) {
+    for (const [k, entry] of map) {
+      if (entry.expiresAt <= now) map.delete(k);
+    }
+    while (map.size > maxEntries) {
+      const oldestKey = map.keys().next().value;
+      if (!oldestKey) break;
+      map.delete(oldestKey);
+    }
+  }
+}
+
+function clampCoord(lat: number, lng: number): LatLng {
+  return {
+    lat: Math.max(-85, Math.min(85, lat)),
+    lng: Math.max(-180, Math.min(180, lng)),
+  };
+}
 
 async function fetchJsonWithTimeout<T>(url: string, init: RequestInit = {}, timeoutMs = 5500): Promise<T> {
   const controller = new AbortController();
@@ -118,7 +148,7 @@ export async function fetchChennaiWeather(pos: LatLng): Promise<WeatherAdvisory>
         reliability: 'live_sensor',
       },
     };
-    weatherCache.set(key, { value: result, expiresAt: Date.now() + 10 * 60 * 1000 });
+    setBoundedCache(weatherCache, key, result, 10 * 60 * 1000);
     return result;
   } catch {
     return {
@@ -241,7 +271,7 @@ async function fetchOverpassStreetContext(
       stepsCentroids,
       extraInfra,
     };
-    overpassCache.set(key, { value: result, expiresAt: Date.now() + 15 * 60 * 1000 });
+    setBoundedCache(overpassCache, key, result, 15 * 60 * 1000);
     return result;
   } catch {
     return { litWayCentroids: [], wheelchairCentroids: [], stepsCentroids: [], extraInfra: [] };
@@ -322,7 +352,7 @@ export async function fetchOverpassNearbyPlaces(
       });
     }
 
-    nearbyOverpassCache.set(key, { value: out, expiresAt: Date.now() + 15 * 60 * 1000 });
+    setBoundedCache(nearbyOverpassCache, key, out, 15 * 60 * 1000);
     return out;
   } catch {
     return [];
@@ -573,10 +603,7 @@ function buildOfflineFallbackCandidates(
 
   return variants.map((v) => {
     const dist = baseMetres.times(v.factor);
-    const via: LatLng = {
-      lat: midLat + -dLng * v.perpScale,
-      lng: midLng + dLat * v.perpScale,
-    };
+    const via: LatLng = clampCoord(midLat + -dLng * v.perpScale, midLng + dLat * v.perpScale);
     const geom: LatLng[] = [
       origin,
       { lat: (origin.lat + via.lat) / 2, lng: (origin.lng + via.lng) / 2 },
@@ -712,9 +739,8 @@ export async function computeOsmPedestrianRoutes(
 
       const altResults = await Promise.all(
         offsets.map(async (offset) => {
-          const viaLat = midLat + -dLng * offset;
-          const viaLng = midLng + dLat * offset;
-          const altCoords = `${origin.lng.toFixed(6)},${origin.lat.toFixed(6)};${viaLng.toFixed(6)},${viaLat.toFixed(6)};${dest.lng.toFixed(6)},${dest.lat.toFixed(6)}`;
+          const via = clampCoord(midLat + -dLng * offset, midLng + dLat * offset);
+          const altCoords = `${origin.lng.toFixed(6)},${origin.lat.toFixed(6)};${via.lng.toFixed(6)},${via.lat.toFixed(6)};${dest.lng.toFixed(6)},${dest.lat.toFixed(6)}`;
           const altRoutes = await queryFootRouter(
             altCoords,
             'steps=true&geometries=geojson&overview=full',
@@ -743,7 +769,7 @@ export async function computeOsmPedestrianRoutes(
         ),
       );
       const routes = classifyCommuterRoutes(candidates, { preferStepFree });
-      routeCache.set(cacheKey, { value: routes, expiresAt: Date.now() + 5 * 60 * 1000 });
+      setBoundedCache(routeCache, cacheKey, routes, 5 * 60 * 1000);
       return { routes, weather, nearbyInfrastructure, engine: 'osrm_osm' };
     }
   } catch {
@@ -776,22 +802,27 @@ export async function searchChennaiNominatim(queryText: string): Promise<
     const rows = await fetchJsonWithTimeout<
       Array<{ place_id: number; display_name: string; name?: string; lat: string; lon: string }>
     >(url, {}, 3500);
-    return rows.map((r) => {
-      const parts = r.display_name.split(',').map((s) => s.trim());
-      return {
-        id: `nom-${r.place_id}`,
-        name: r.name || parts[0] || queryText,
-        subtitle: parts.slice(1, 3).join(' · ') || 'Chennai, Tamil Nadu',
-        category: 'osm_place' as const,
-        lat: Number(r.lat),
-        lng: Number(r.lon),
-        provenance: {
-          source: 'OpenStreetMap Nominatim',
-          lastVerifiedUtc: nowIso,
-          reliability: 'verified_osm' as const,
-        },
-      };
-    });
+    return rows
+      .map((r) => {
+        const lat = Number(r.lat);
+        const lng = Number(r.lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+        const parts = r.display_name.split(',').map((s) => s.trim());
+        return {
+          id: `nom-${r.place_id}`,
+          name: r.name || parts[0] || queryText,
+          subtitle: parts.slice(1, 3).join(' · ') || 'Chennai, Tamil Nadu',
+          category: 'osm_place' as const,
+          lat,
+          lng,
+          provenance: {
+            source: 'OpenStreetMap Nominatim',
+            lastVerifiedUtc: nowIso,
+            reliability: 'verified_osm' as const,
+          },
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => r !== null);
   } catch {
     return [];
   }

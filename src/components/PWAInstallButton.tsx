@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Download, Share, WifiOff } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 import { t, type Lang } from '../i18n/translations';
@@ -6,6 +6,15 @@ import { t, type Lang } from '../i18n/translations';
 export const PWAInstallButton: React.FC<{ lang: Lang }> = ({ lang }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+
+  useEffect(() => {
+    if (!showIOSGuide) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowIOSGuide(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showIOSGuide]);
 
   if (isInstalled) {
     return (
@@ -45,6 +54,9 @@ export const PWAInstallButton: React.FC<{ lang: Lang }> = ({ lang }) => {
             role="dialog"
             aria-modal="true"
             aria-label="Install Nightmaps on iOS"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowIOSGuide(false);
+            }}
             className="fixed inset-0 z-[570] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
           >
             <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#282A2D] border border-[#E3E8EC] dark:border-[#3C4043] p-6 shadow-2xl space-y-4">

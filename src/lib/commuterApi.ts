@@ -105,7 +105,8 @@ function makeRouteKey(origin: LatLng, destination: LatLng, preferStepFree = fals
 export const commuterApi = {
   async searchLocations(queryText: string): Promise<UnifiedPlaceResult[]> {
     const q = queryText.trim();
-    const results: UnifiedPlaceResult[] = [];
+    const searchResults: UnifiedPlaceResult[] = [];
+    const sqliteResults: UnifiedPlaceResult[] = [];
 
     const tasks: Promise<void>[] = [];
 
@@ -115,7 +116,7 @@ export const commuterApi = {
         .then((r) => (r.ok ? r.json() : { places: [] }))
         .then((data: { places?: UnifiedPlaceResult[] }) => {
           for (const p of data.places ?? []) {
-            results.push(p);
+            searchResults.push(p);
           }
         })
         .catch(() => {}),
@@ -148,7 +149,7 @@ export const commuterApi = {
                     : s.feed === 'suburban'
                       ? 'Suburban Railway'
                       : 'MTC Bus Stop';
-                results.push({
+                sqliteResults.push({
                   id: `transit-${s.id}`,
                   name: s.name,
                   subtitle: `${feedLabel}${s.pilotArea ? ` · ${s.pilotArea}` : ''}`,
@@ -181,9 +182,10 @@ export const commuterApi = {
 
     await Promise.all(tasks);
 
-    // Deduplicate by approximate coordinate + lowercased name
+    // Merge deterministically so local SQLite latency never shuffles featured Chennai entries down
+    const merged = [...searchResults, ...sqliteResults];
     const seen = new Set<string>();
-    return results.filter((item) => {
+    return merged.filter((item) => {
       const k = `${item.name.toLowerCase().slice(0, 20)}:${item.lat.toFixed(3)},${item.lng.toFixed(3)}`;
       if (seen.has(k)) return false;
       seen.add(k);
@@ -205,11 +207,21 @@ export const commuterApi = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ origin, destination, preferStepFree }),
       });
-      if (!res.ok) throw new Error('Route fetch failed');
+      if (!res.ok) {
+        if (res.status >= 400 && res.status < 500) {
+          throw new Error('Could not calculate walking routes for those coordinates.');
+        }
+        throw new Error('Route fetch failed');
+      }
       const data = (await res.json()) as OsmRouteResponse;
-      saveRouteOffline(key, originName, destinationName, data);
+      if (data.engine === 'osrm_osm') {
+        saveRouteOffline(key, originName, destinationName, data);
+      }
       return data;
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('Could not calculate walking routes')) {
+        throw err;
+      }
       const cached = getStoredRoutes().find((r) => r.key === key);
       if (cached) {
         return { ...cached.data, fromOfflineCache: true };
@@ -279,9 +291,13 @@ export const commuterApi = {
     }>;
     provenance: string;
   }> {
-    const res = await fetch('/api/v1/map-overlays/transit');
-    if (!res.ok) return { lines: [], provenance: '' };
-    return res.json();
+    try {
+      const res = await fetch('/api/v1/map-overlays/transit');
+      if (!res.ok) return { lines: [], provenance: '' };
+      return await res.json();
+    } catch {
+      return { lines: [], provenance: '' };
+    }
   },
 
   async fetchTrafficOverlay(): Promise<{
@@ -299,11 +315,15 @@ export const commuterApi = {
     updatedAtUtc: string;
     provenance: string;
   }> {
-    const res = await fetch('/api/v1/map-overlays/traffic');
-    if (!res.ok) {
+    try {
+      const res = await fetch('/api/v1/map-overlays/traffic');
+      if (!res.ok) {
+        return { corridors: [], istHour: 20, updatedAtUtc: new Date().toISOString(), provenance: '' };
+      }
+      return await res.json();
+    } catch {
       return { corridors: [], istHour: 20, updatedAtUtc: new Date().toISOString(), provenance: '' };
     }
-    return res.json();
   },
 
   async fetchBicyclingOverlay(): Promise<{
@@ -317,9 +337,13 @@ export const commuterApi = {
     }>;
     provenance: string;
   }> {
-    const res = await fetch('/api/v1/map-overlays/bicycling');
-    if (!res.ok) return { routes: [], provenance: '' };
-    return res.json();
+    try {
+      const res = await fetch('/api/v1/map-overlays/bicycling');
+      if (!res.ok) return { routes: [], provenance: '' };
+      return await res.json();
+    } catch {
+      return { routes: [], provenance: '' };
+    }
   },
 
   async fetchBuildings3DOverlay(bounds: {
@@ -342,8 +366,12 @@ export const commuterApi = {
       north: bounds.north.toFixed(5),
       east: bounds.east.toFixed(5),
     });
-    const res = await fetch(`/api/v1/map-overlays/buildings?${q.toString()}`);
-    if (!res.ok) return { buildings: [], source: '' };
-    return res.json();
+    try {
+      const res = await fetch(`/api/v1/map-overlays/buildings?${q.toString()}`);
+      if (!res.ok) return { buildings: [], source: '' };
+      return await res.json();
+    } catch {
+      return { buildings: [], source: '' };
+    }
   },
 };

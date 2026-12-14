@@ -111,7 +111,8 @@ export function computeTrafficCondition(
   istHour: number,
   hasActiveIncident = false,
 ): TrafficFlowSummary {
-  const normalizedHour = ((Math.floor(istHour) % 24) + 24) % 24;
+  const safeHour = Number.isFinite(istHour) ? istHour : 12;
+  const normalizedHour = ((Math.floor(safeHour) % 24) + 24) % 24;
 
   if (hasActiveIncident) {
     return {
@@ -170,7 +171,12 @@ export function projectBuilding3DExtrusion(
   heightMeters: number,
   zoom: number,
 ): ExtrudedBuildingGeometry | null {
-  if (basePoints.length < 3 || !is3DBuildingsSupportedAtZoom(zoom)) {
+  if (
+    basePoints.length < 3 ||
+    !Number.isFinite(heightMeters) ||
+    !Number.isFinite(zoom) ||
+    !is3DBuildingsSupportedAtZoom(zoom)
+  ) {
     return null;
   }
 

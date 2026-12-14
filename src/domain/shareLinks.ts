@@ -90,6 +90,11 @@ export function buildRouteShareUrl(baseUrl: string, route: ShareableRoutePayload
   return url.toString();
 }
 
+function parseCoordParam(raw: string | null): number {
+  if (raw === null || raw.trim().length === 0) return NaN;
+  return Number(raw);
+}
+
 /**
  * Safely parses URL query parameters back into a shared place or shared route.
  * Returns null if no valid shared link is present.
@@ -99,8 +104,8 @@ export function parseSharedUrlParams(search: string): ParsedSharedLink | null {
     const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
     const kind = params.get('share');
     if (kind === 'place') {
-      const lat = Number(params.get('lat'));
-      const lng = Number(params.get('lng'));
+      const lat = parseCoordParam(params.get('lat'));
+      const lng = parseCoordParam(params.get('lng'));
       const name = cleanText(params.get('name') ?? '', 100);
       if (!name || !isValidCoord(lat, lng)) return null;
       return {
@@ -118,10 +123,10 @@ export function parseSharedUrlParams(search: string): ParsedSharedLink | null {
     }
 
     if (kind === 'route') {
-      const olat = Number(params.get('olat'));
-      const olng = Number(params.get('olng'));
-      const dlat = Number(params.get('dlat'));
-      const dlng = Number(params.get('dlng'));
+      const olat = parseCoordParam(params.get('olat'));
+      const olng = parseCoordParam(params.get('olng'));
+      const dlat = parseCoordParam(params.get('dlat'));
+      const dlng = parseCoordParam(params.get('dlng'));
       const from = cleanText(params.get('from') ?? '', 100);
       const to = cleanText(params.get('to') ?? '', 100);
       if (!from || !to || !isValidCoord(olat, olng) || !isValidCoord(dlat, dlng)) return null;

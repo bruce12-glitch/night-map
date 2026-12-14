@@ -28,10 +28,14 @@ export function openTransit(path = fileURLToPath(new URL('../data/chennai-transi
     "p.name COLLATE NOCASE, p.id LIMIT $limit"
   );
   const nearbyStmt = db.prepare(
-    'SELECT id, feed, kind, name, description, lat, lng FROM places WHERE lat BETWEEN $minLat AND $maxLat AND lng BETWEEN $minLng AND $maxLng LIMIT 60',
+    'SELECT id, feed, kind, name, description, lat, lng FROM places ' +
+      'WHERE lat BETWEEN $minLat AND $maxLat AND lng BETWEEN $minLng AND $maxLng ' +
+      'ORDER BY ((lat - $lat) * (lat - $lat) + (lng - $lng) * (lng - $lng)) ASC LIMIT 60',
   );
   const findNearby = (lat, lng, delta = 0.022) =>
     nearbyStmt.all({
+      $lat: lat,
+      $lng: lng,
       $minLat: lat - delta,
       $maxLat: lat + delta,
       $minLng: lng - delta,

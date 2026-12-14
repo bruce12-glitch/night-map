@@ -455,3 +455,45 @@ test('whyRecommended aligns 24h and pharmacy support totals and routeLocalizatio
   const taReasons = getLocalizedWhyRecommended('ta', balanced, false);
   assert.ok(taReasons.some((line) => line.includes('2 24மணி / மருந்தக உதவி மையங்கள்')));
 });
+
+test('parseSharedUrlParams rejects missing/blank coords and classifyCommuterRoutes preserves honest lighting & accessibility', () => {
+  assert.equal(parseSharedUrlParams('?share=place&name=Adyar'), null);
+  assert.equal(parseSharedUrlParams('?share=place&name=Adyar&lat=&lng='), null);
+  assert.equal(parseSharedUrlParams('?share=route&from=A&to=B'), null);
+  assert.equal(parseSharedUrlParams('?share=route&from=A&to=B&olat=%20&olng=80&dlat=13&dlng=80'), null);
+
+  // If fastest route has all lighting while slower alternatives are 0% lit, better_lit must not recommend a 0% lit path
+  const litFast: CommuterRouteCandidate = {
+    id: 'c-fast-lit',
+    geometry: [
+      { lat: 13.01, lng: 80.23 },
+      { lat: 13.009, lng: 80.213 },
+    ],
+    distanceMetres: '1400',
+    durationSeconds: 900,
+    documentedLitMetres: '1300',
+    unlitMetres: '0',
+    unknownLitMetres: '100',
+    stepFreeFriendly: false,
+    steps: [],
+    nearbyPolice: [],
+    nearbyHospitals: [],
+    nearbyPharmacies: [],
+    nearbyOpen24h: [],
+    advisories: [],
+    provenance: SAMPLE_PROVENANCE,
+  };
+  const darkSlow: CommuterRouteCandidate = {
+    ...litFast,
+    id: 'c-slow-dark',
+    durationSeconds: 1300,
+    documentedLitMetres: '0',
+    unknownLitMetres: '1400',
+  };
+  const routes = classifyCommuterRoutes([litFast, darkSlow]);
+  const betterLit = routes.find((r) => r.choiceKey === 'better_lit')!;
+  const fastest = routes.find((r) => r.choiceKey === 'fastest')!;
+  assert.equal(betterLit.documentedLitMetres, '1300');
+  // Without mapped stairs or explicit accessibility, never fabricate caution_stairs_or_barriers
+  assert.notEqual(fastest.accessibility.status, 'caution_stairs_or_barriers');
+});

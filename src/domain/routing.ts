@@ -121,12 +121,12 @@ export function evaluateEdgeEligibility(
     };
   }
 
-  // Confirmed closures override everything
+  // Confirmed closures override everything (fail closed on unparseable closure windows)
   if (edge.closures && edge.closures.length > 0) {
     for (const closure of edge.closures) {
       const cStart = Date.parse(closure.startUtc);
       const cEnd = Date.parse(closure.endUtc);
-      if (startUtcMs < cEnd && endUtcMs > cStart) {
+      if (!Number.isFinite(cStart) || !Number.isFinite(cEnd) || (startUtcMs < cEnd && endUtcMs > cStart)) {
         return {
           allowed: false,
           reason: `${edge.label} closed (${closure.reason})`,
@@ -141,11 +141,21 @@ export function evaluateEdgeEligibility(
     for (let t = startUtcMs; t <= endUtcMs; t += stepMs) {
       const openAtT = edge.accessWindows.some((w) => isWithinAccessWindow(w, t));
       if (!openAtT) {
-        const arrivalIst = utcMsToIstClock(endUtcMs);
-        const closeTimes = edge.accessWindows.map((w) => w.closeLocal).join('/');
+        const atClock = utcMsToIstClock(t);
+        const beforeOpen = edge.accessWindows.some((w) => {
+          const openMin = parseHhMm(w.openLocal);
+          const closeMin = parseHhMm(w.closeLocal);
+          return openMin <= closeMin && atClock.minuteOfDay < openMin;
+        });
+        const timesLabel = edge.accessWindows
+          .map((w) => (beforeOpen ? w.openLocal : w.closeLocal))
+          .join('/');
+        const timeStr = `${atClock.hour.toString().padStart(2, '0')}:${atClock.minute.toString().padStart(2, '0')} IST`;
         return {
           allowed: false,
-          reason: `${edge.label} closed before arrival (${arrivalIst.hour.toString().padStart(2, '0')}:${arrivalIst.minute.toString().padStart(2, '0')} IST exceeds ${closeTimes} IST gate closing)`,
+          reason: beforeOpen
+            ? `${edge.label} closed before ${timesLabel} IST opening (reached at ${timeStr})`
+            : `${edge.label} closed before arrival (${timeStr} exceeds ${timesLabel} IST gate closing)`,
         };
       }
     }
@@ -184,6 +194,7 @@ export function getActiveNoticesForSegment(
 
     const fromMs = Date.parse(n.activeFromUtc);
     const expMs = Date.parse(n.expiresAtUtc);
+    if (!Number.isFinite(fromMs) || !Number.isFinite(expMs)) continue;
     if (atUtcMs < fromMs || atUtcMs >= expMs) continue;
 
     if (n.category === 'lighting_fault' && !afterDark) continue;
@@ -302,7 +313,8 @@ export function computeCampusRoutes(
   const validDepartMs = Number.isFinite(departAtMs) ? departAtMs : Date.now();
   const departIst = utcMsToIstClock(validDepartMs);
   const afterDark = isAfterDarkIst(validDepartMs);
-  const maxExtraMinutes = Math.max(0, Math.min(30, Math.floor(req.maxExtraMinutes)));
+  const rawExtraMinutes = Number.isFinite(req.maxExtraMinutes) ? req.maxExtraMinutes : 0;
+  const maxExtraMinutes = Math.max(0, Math.min(30, Math.floor(rawExtraMinutes)));
   const maxExpansions = Math.max(20, req.maxExpansions ?? DEFAULT_MAX_EXPANSIONS);
   const stepFreeOnly = Boolean(req.stepFreeOnly);
   const routePriority = req.routePriority ?? 'safest_balanced';
@@ -522,7 +534,12 @@ export function computeCampusRoutes(
       }
 
       const edgeMetres = new Decimal(edge.metres);
-      const activeNotices = getActiveNoticesForSegment(notices, edge.segmentId, startMs, afterDark);
+      const activeNotices = getActiveNoticesForSegment(
+        notices,
+        edge.segmentId,
+        startMs,
+        isAfterDarkIst(startMs),
+      );
 
       const nextCounted = new Set(curr.countedAffectedSegments);
       let nextAffected = curr.affectedMetres;
@@ -582,7 +599,12 @@ export function computeCampusRoutes(
       const edge = edgeMap.get(edgeId)!;
       const edgeMin = Math.ceil(edge.travelSeconds / 60);
       const startMs = validDepartMs + currentMin * 60 * 1000;
-      const segNotices = getActiveNoticesForSegment(notices, edge.segmentId, startMs, afterDark);
+      const segNotices = getActiveNoticesForSegment(
+        notices,
+        edge.segmentId,
+        startMs,
+        isAfterDarkIst(startMs),
+      );
       for (const n of segNotices) noticeMap.set(n.noticeId, n);
 
       if (edge.lastCheckedAtUtc) {
@@ -833,6 +855,7 @@ function computeReachablePickups(
     for (const eid of found.edgeIds) {
       const e = edgeById.get(eid)!;
       const eMin = Math.ceil(e.travelSeconds / 60);
+      const segStartMs = departAtMs + tMin * 60 * 1000;
       walkSteps.push({
         edgeId: e.id,
         segmentId: e.segmentId,
@@ -847,8 +870,8 @@ function computeReachablePickups(
         activeNotices: getActiveNoticesForSegment(
           notices,
           e.segmentId,
-          departAtMs + tMin * 60 * 1000,
-          afterDark,
+          segStartMs,
+          isAfterDarkIst(segStartMs),
         ),
         path: e.path,
       });

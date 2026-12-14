@@ -5,47 +5,78 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+// Module-level listener captures startup beforeinstallprompt even before ProfileView mounts
+let capturedInstallPrompt: BeforeInstallPromptEvent | null = null;
+let capturedInstalled = false;
+const listeners = new Set<() => void>();
+
+function notifyListeners() {
+  for (const l of listeners) l();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeinstallprompt', (e: Event) => {
+    e.preventDefault();
+    capturedInstallPrompt = e as BeforeInstallPromptEvent;
+    notifyListeners();
+  });
+  window.addEventListener('appinstalled', () => {
+    capturedInstalled = true;
+    capturedInstallPrompt = null;
+    notifyListeners();
+  });
+}
+
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(false);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
+    () => capturedInstallPrompt,
+  );
+  const [isInstalled, setIsInstalled] = useState<boolean>(() => {
+    if (capturedInstalled) return true;
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as unknown as { standalone?: boolean }).standalone === true
+    );
+  });
   const [isIOS, setIsIOS] = useState(false);
 
   useEffect(() => {
-    const isStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-    setIsInstalled(isStandalone);
-
     const ua = window.navigator.userAgent.toLowerCase();
-    setIsIOS(/iphone|ipad|ipod/.test(ua));
+    const isIpadDesktopUa =
+      window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1;
+    setIsIOS(/iphone|ipad|ipod/.test(ua) || isIpadDesktopUa);
 
-    const onBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
+    const sync = () => {
+      setDeferredPrompt(capturedInstallPrompt);
+      if (capturedInstalled) setIsInstalled(true);
     };
-    const onInstalled = () => {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-    };
-
-    window.addEventListener('beforeinstallprompt', onBeforeInstall);
-    window.addEventListener('appinstalled', onInstalled);
+    listeners.add(sync);
+    sync();
     return () => {
-      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
-      window.removeEventListener('appinstalled', onInstalled);
+      listeners.delete(sync);
     };
   }, []);
 
   const install = async () => {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setIsInstalled(true);
+    const promptEvent = deferredPrompt ?? capturedInstallPrompt;
+    if (!promptEvent) return false;
+    try {
+      await promptEvent.prompt();
+      const { outcome } = await promptEvent.userChoice;
+      if (outcome === 'accepted') {
+        capturedInstalled = true;
+        setIsInstalled(true);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      capturedInstallPrompt = null;
       setDeferredPrompt(null);
-      return true;
+      notifyListeners();
     }
-    return false;
   };
 
   return {

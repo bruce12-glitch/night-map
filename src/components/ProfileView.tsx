@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Bookmark,
@@ -17,6 +17,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { getCachedRoutesCount } from '../lib/commuterApi';
+import { formatUserFacingError } from '../lib/firebase';
 import type {
   LanguageCode,
   SavedPlaceCategory,
@@ -84,37 +85,69 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [contactName, setContactName] = useState(emergencyContactName);
   const [contactPhone, setContactPhone] = useState(emergencyContactPhone);
   const [contactSaved, setContactSaved] = useState(false);
+  const [contactError, setContactError] = useState<string | null>(null);
 
   const [newLabel, setNewLabel] = useState('');
   const [newCategory, setNewCategory] = useState<SavedPlaceCategory>('home');
   const [newAddress, setNewAddress] = useState('');
   const [addingPlace, setAddingPlace] = useState(false);
+  const [placeError, setPlaceError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setContactName(emergencyContactName);
+  }, [emergencyContactName]);
+
+  useEffect(() => {
+    setContactPhone(emergencyContactPhone);
+  }, [emergencyContactPhone]);
 
   const cachedCount = getCachedRoutesCount();
 
   const handleSaveContact = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onSaveEmergencyContact(contactName.trim(), contactPhone.trim());
-    setContactSaved(true);
-    setTimeout(() => setContactSaved(false), 2500);
+    setContactError(null);
+    try {
+      await onSaveEmergencyContact(contactName.trim(), contactPhone.trim());
+      setContactSaved(true);
+      setTimeout(() => setContactSaved(false), 2500);
+    } catch (err) {
+      setContactError(formatUserFacingError(err, 'Unable to save emergency contact right now.'));
+    }
   };
 
   const handleCreatePlace = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newLabel.trim() || !newAddress.trim()) return;
+    setPlaceError(null);
+    const trimmedLabel = newLabel.trim();
+    const trimmedAddress = newAddress.trim();
+    if (trimmedLabel.length < 1 || trimmedAddress.length < 2) {
+      setPlaceError('Enter a label and an address (at least 2 characters).');
+      return;
+    }
     setAddingPlace(true);
     try {
       await onAddSavedPlace({
-        label: newLabel.trim(),
+        label: trimmedLabel,
         category: newCategory,
-        address: newAddress.trim(),
+        address: trimmedAddress,
         lat: currentMapCenter.lat,
         lng: currentMapCenter.lng,
       });
       setNewLabel('');
       setNewAddress('');
+    } catch (err) {
+      setPlaceError(formatUserFacingError(err, 'Unable to save destination right now.'));
     } finally {
       setAddingPlace(false);
+    }
+  };
+
+  const handleRemovePlace = async (id: string) => {
+    setPlaceError(null);
+    try {
+      await onDeleteSavedPlace(id);
+    } catch (err) {
+      setPlaceError(formatUserFacingError(err, 'Unable to delete destination right now.'));
     }
   };
 
@@ -221,6 +254,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {contactSaved ? 'Saved' : t(lang, 'saveContact')}
             </button>
           </div>
+          {contactError && (
+            <p className="text-[12px] text-[#D93025] dark:text-[#F28B82]">{contactError}</p>
+          )}
         </form>
       </section>
 
@@ -260,7 +296,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => void onDeleteSavedPlace(sp.id)}
+                  onClick={() => void handleRemovePlace(sp.id)}
                   aria-label={`Delete ${sp.label}`}
                   className="h-8 w-8 rounded-full hover:bg-[#FCE8E6] dark:hover:bg-[#D93025]/20 text-[#5E6368] hover:text-[#D93025] flex items-center justify-center shrink-0 transition-colors"
                 >
@@ -298,6 +334,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <input
               type="text"
               required
+              minLength={2}
               maxLength={180}
               value={newAddress}
               onChange={(e) => setNewAddress(e.target.value)}
@@ -313,6 +350,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               Save
             </button>
           </div>
+          {placeError && (
+            <p className="text-[12px] text-[#D93025] dark:text-[#F28B82]">{placeError}</p>
+          )}
         </form>
       </section>
 

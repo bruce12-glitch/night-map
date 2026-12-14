@@ -204,13 +204,13 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'emergencyContactName', 'emergencyContactPhone', 'updatedAt']);
-        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(docId);
       }
 
       // Subcollection: savedPlaces (Master Gate + Owner-only)
       match /savedPlaces/{placeId} {
         allow get: if isSignedIn() && isValidId(userId) && isValidId(placeId) && isOwner(userId);
-        allow list: if isSignedIn() && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
         allow create: if isVerifiedUser()
           && isValidId(userId)
           && isValidId(placeId)
@@ -234,8 +234,8 @@ service cloud.firestore {
 
     // --- Collection: liveJourneys (Real GPS tracking + terminal state locking) ---
     match /liveJourneys/{journeyId} {
-      allow get: if isSignedIn() && isValidId(journeyId) && (existing().ownerId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow get: if isSignedIn() && isValidId(journeyId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
       allow create: if isVerifiedUser()
         && isValidId(journeyId)
         && isValidLiveJourney(incoming())
@@ -250,20 +250,15 @@ service cloud.firestore {
         && incoming().shareCode == existing().shareCode
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && existing().ownerId == request.auth.uid
+        && existing().status != 'completed'
         && (
-          isAdmin() ||
-          (
-            existing().ownerId == request.auth.uid
-            && existing().status != 'completed'
-            && (
-              // Action: Update live GPS position
-              (incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['currentLat', 'currentLng', 'updatedAt'])) ||
-              // Action: Escalate SOS or mark arrived safe
-              (incoming().status in ['sos_alert', 'completed'] && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'currentLat', 'currentLng', 'updatedAt']))
-            )
-          )
+          // Action: Update live GPS position
+          (incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['currentLat', 'currentLng', 'updatedAt'])) ||
+          // Action: Escalate SOS or mark arrived safe
+          (incoming().status in ['sos_alert', 'completed'] && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'currentLat', 'currentLng', 'updatedAt']))
         );
-      allow delete: if isAdmin() && isValidId(journeyId);
+      allow delete: if false;
     }
 
     // --- Collection: communityReports (Moderator verification workflow) ---
@@ -293,7 +288,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           // Action: Moderator review / publish / resolve / dismiss
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reliabilityTier', 'moderatorNote', 'updatedAt']))
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reliabilityTier', 'moderatorNote', 'updatedAt'])
+            && (incoming().status != 'verified' || incoming().reliabilityTier == 'moderator_verified')
+          )
         );
       allow delete: if isAdmin() && isValidId(reportId);
     }

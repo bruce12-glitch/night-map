@@ -55,6 +55,7 @@ interface CommuterMapProps {
   onMapCenterChange?: (center: LatLng) => void;
   showSearchAreaButton?: boolean;
   onSearchThisArea?: () => void;
+  hasActivePlaceFocus?: boolean;
 }
 
 const LAYER_STORAGE_KEY = 'nightmaps_map_layers_v1';
@@ -67,7 +68,8 @@ function escapeHtml(text: string): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export const CommuterMap: React.FC<CommuterMapProps> = ({
@@ -99,6 +101,7 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
   onMapCenterChange,
   showSearchAreaButton = false,
   onSearchThisArea,
+  hasActivePlaceFocus = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const layersWrapRef = useRef<HTMLDivElement | null>(null);
@@ -107,6 +110,9 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
   onInspectPlaceRef.current = onInspectPlace;
   const onMapCenterChangeRef = useRef(onMapCenterChange);
   onMapCenterChangeRef.current = onMapCenterChange;
+  const lastGpsFocusSeqRef = useRef(0);
+  const lastFittedRouteSigRef = useRef('');
+  const buildingsReqSeqRef = useRef(0);
 
   const baseTileLayerRef = useRef<L.TileLayer | null>(null);
   const baseLabelsLayerRef = useRef<L.TileLayer | null>(null);
@@ -271,54 +277,59 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
     if (!details.transit) return;
 
     let cancelled = false;
-    commuterApi.fetchTransitOverlay().then((data) => {
-      if (cancelled || !transitLayerRef.current) return;
-      const target = transitLayerRef.current;
-      target.clearLayers();
+    commuterApi
+      .fetchTransitOverlay()
+      .then((data) => {
+        if (cancelled || !transitLayerRef.current) return;
+        const target = transitLayerRef.current;
+        target.clearLayers();
 
-      for (const line of data.lines) {
-        const coords: L.LatLngExpression[] = line.stations.map((s) => [s.lat, s.lng]);
-        if (coords.length < 2) continue;
+        for (const line of data.lines) {
+          const coords: L.LatLngExpression[] = line.stations.map((s) => [s.lat, s.lng]);
+          if (coords.length < 2) continue;
 
-        // Contrast halo
-        L.polyline(coords, {
-          color: theme === 'dark' ? '#06140E' : '#FFFFFF',
-          weight: 7,
-          opacity: 0.72,
-          lineCap: 'round',
-          lineJoin: 'round',
-        }).addTo(target);
+          // Contrast halo
+          L.polyline(coords, {
+            color: theme === 'dark' ? '#06140E' : '#FFFFFF',
+            weight: 7,
+            opacity: 0.72,
+            lineCap: 'round',
+            lineJoin: 'round',
+          }).addTo(target);
 
-        const polyline = L.polyline(coords, {
-          color: line.color,
-          weight: 4,
-          opacity: 0.94,
-          dashArray: line.mode === 'suburban_rail' ? '8 6' : undefined,
-          lineCap: 'round',
-          lineJoin: 'round',
-        }).addTo(target);
-
-        polyline.bindTooltip(`${line.name} · ${line.operator}`, { sticky: true });
-
-        for (const st of line.stations) {
-          L.circleMarker([st.lat, st.lng], {
-            radius: 4.5,
+          const polyline = L.polyline(coords, {
             color: line.color,
-            weight: 2,
-            fillColor: '#FFFFFF',
-            fillOpacity: 1,
-          })
-            .bindPopup(
-              `<div style="font-size:12px;">
-                <div style="font-weight:700;">${escapeHtml(st.name)}</div>
-                <div style="opacity:0.82;">${escapeHtml(line.name)}</div>
-                <div style="margin-top:3px;font-size:10px;opacity:0.65;">${escapeHtml(data.provenance)}</div>
-              </div>`,
-            )
-            .addTo(target);
+            weight: 4,
+            opacity: 0.94,
+            dashArray: line.mode === 'suburban_rail' ? '8 6' : undefined,
+            lineCap: 'round',
+            lineJoin: 'round',
+          }).addTo(target);
+
+          polyline.bindTooltip(`${escapeHtml(line.name)} · ${escapeHtml(line.operator)}`, {
+            sticky: true,
+          });
+
+          for (const st of line.stations) {
+            L.circleMarker([st.lat, st.lng], {
+              radius: 4.5,
+              color: line.color,
+              weight: 2,
+              fillColor: '#FFFFFF',
+              fillOpacity: 1,
+            })
+              .bindPopup(
+                `<div style="font-size:12px;">
+                  <div style="font-weight:700;">${escapeHtml(st.name)}</div>
+                  <div style="opacity:0.82;">${escapeHtml(line.name)}</div>
+                  <div style="margin-top:3px;font-size:10px;opacity:0.65;">${escapeHtml(data.provenance)}</div>
+                </div>`,
+              )
+              .addTo(target);
+          }
         }
-      }
-    });
+      })
+      .catch(() => {});
 
     return () => {
       cancelled = true;
@@ -333,37 +344,40 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
     if (!details.traffic) return;
 
     let cancelled = false;
-    commuterApi.fetchTrafficOverlay().then((data) => {
-      if (cancelled || !trafficLayerRef.current) return;
-      const target = trafficLayerRef.current;
-      target.clearLayers();
+    commuterApi
+      .fetchTrafficOverlay()
+      .then((data) => {
+        if (cancelled || !trafficLayerRef.current) return;
+        const target = trafficLayerRef.current;
+        target.clearLayers();
 
-      for (const corridor of data.corridors) {
-        const coords: L.LatLngExpression[] = corridor.geometry.map((p) => [p.lat, p.lng]);
-        if (coords.length < 2) continue;
+        for (const corridor of data.corridors) {
+          const coords: L.LatLngExpression[] = corridor.geometry.map((p) => [p.lat, p.lng]);
+          if (coords.length < 2) continue;
 
-        L.polyline(coords, {
-          color: theme === 'dark' ? '#040F0A' : '#FFFFFF',
-          weight: 9,
-          opacity: 0.65,
-          lineCap: 'round',
-          lineJoin: 'round',
-        }).addTo(target);
+          L.polyline(coords, {
+            color: theme === 'dark' ? '#040F0A' : '#FFFFFF',
+            weight: 9,
+            opacity: 0.65,
+            lineCap: 'round',
+            lineJoin: 'round',
+          }).addTo(target);
 
-        const line = L.polyline(coords, {
-          color: corridor.color,
-          weight: 5,
-          opacity: 0.92,
-          lineCap: 'round',
-          lineJoin: 'round',
-        }).addTo(target);
+          const line = L.polyline(coords, {
+            color: corridor.color,
+            weight: 5,
+            opacity: 0.92,
+            lineCap: 'round',
+            lineJoin: 'round',
+          }).addTo(target);
 
-        line.bindTooltip(
-          `${corridor.name} · ${corridor.label} (~${corridor.estimatedKmh} km/h)`,
-          { sticky: true },
-        );
-      }
-    });
+          line.bindTooltip(
+            `${escapeHtml(corridor.name)} · ${escapeHtml(corridor.label)} (~${corridor.estimatedKmh} km/h)`,
+            { sticky: true },
+          );
+        }
+      })
+      .catch(() => {});
 
     return () => {
       cancelled = true;
@@ -395,41 +409,44 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
     bikeTileLayerRef.current = bikeTiles;
 
     let cancelled = false;
-    commuterApi.fetchBicyclingOverlay().then((data) => {
-      if (cancelled || !cyclingLayerRef.current) return;
-      const target = cyclingLayerRef.current;
-      target.clearLayers();
+    commuterApi
+      .fetchBicyclingOverlay()
+      .then((data) => {
+        if (cancelled || !cyclingLayerRef.current) return;
+        const target = cyclingLayerRef.current;
+        target.clearLayers();
 
-      for (const route of data.routes) {
-        const coords: L.LatLngExpression[] = route.geometry.map((p) => [p.lat, p.lng]);
-        if (coords.length < 2) continue;
+        for (const route of data.routes) {
+          const coords: L.LatLngExpression[] = route.geometry.map((p) => [p.lat, p.lng]);
+          if (coords.length < 2) continue;
 
-        const color =
-          route.kind === 'dedicated_track'
-            ? '#16A34A'
-            : route.kind === 'green_corridor'
-              ? '#84CC16'
-              : '#10B981';
+          const color =
+            route.kind === 'dedicated_track'
+              ? '#16A34A'
+              : route.kind === 'green_corridor'
+                ? '#84CC16'
+                : '#10B981';
 
-        const line = L.polyline(coords, {
-          color,
-          weight: 5,
-          opacity: 0.9,
-          dashArray: route.kind === 'dedicated_track' ? undefined : '10 6',
-          lineCap: 'round',
-          lineJoin: 'round',
-        }).addTo(target);
+          const line = L.polyline(coords, {
+            color,
+            weight: 5,
+            opacity: 0.9,
+            dashArray: route.kind === 'dedicated_track' ? undefined : '10 6',
+            lineCap: 'round',
+            lineJoin: 'round',
+          }).addTo(target);
 
-        line.bindPopup(
-          `<div style="min-width:170px;font-size:12px;">
-            <div style="font-weight:700;">${escapeHtml(route.name)}</div>
-            <div style="margin-top:3px;opacity:0.85;">${escapeHtml(route.surface)}</div>
-            <div style="margin-top:2px;opacity:0.75;">${escapeHtml(route.lightingNote)}</div>
-          </div>`,
-        );
-        line.bindTooltip(route.name, { sticky: true });
-      }
-    });
+          line.bindPopup(
+            `<div style="min-width:170px;font-size:12px;">
+              <div style="font-weight:700;">${escapeHtml(route.name)}</div>
+              <div style="margin-top:3px;opacity:0.85;">${escapeHtml(route.surface)}</div>
+              <div style="margin-top:2px;opacity:0.75;">${escapeHtml(route.lightingNote)}</div>
+            </div>`,
+          );
+          line.bindTooltip(escapeHtml(route.name), { sticky: true });
+        }
+      })
+      .catch(() => {});
 
     return () => {
       cancelled = true;
@@ -451,6 +468,7 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
 
     const zoom = map.getZoom();
     if (!is3DBuildingsSupportedAtZoom(zoom)) {
+      buildingsReqSeqRef.current += 1;
       layer.setData([]);
       setBuildingsCount(0);
       return;
@@ -465,15 +483,26 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
       return;
     }
 
-    const res = await commuterApi.fetchBuildings3DOverlay({
-      south,
-      west,
-      north,
-      east,
-    });
-    if (buildings3DLayerRef.current) {
+    const reqSeq = ++buildingsReqSeqRef.current;
+    try {
+      const res = await commuterApi.fetchBuildings3DOverlay({
+        south,
+        west,
+        north,
+        east,
+      });
+      if (reqSeq !== buildingsReqSeqRef.current || !buildings3DLayerRef.current || !mapRef.current) {
+        return;
+      }
+      if (!is3DBuildingsSupportedAtZoom(mapRef.current.getZoom())) {
+        buildings3DLayerRef.current.setData([]);
+        setBuildingsCount(0);
+        return;
+      }
       buildings3DLayerRef.current.setData(res.buildings as BuildingFootprintItem[]);
       setBuildingsCount(res.buildings.length);
+    } catch {
+      // Transient fetch failures leave current buildings intact
     }
   }, []);
 
@@ -482,6 +511,7 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
     if (!map) return;
 
     if (!details.buildings3d) {
+      buildingsReqSeqRef.current += 1;
       if (buildings3DLayerRef.current) {
         map.removeLayer(buildings3DLayerRef.current);
         buildings3DLayerRef.current = null;
@@ -490,13 +520,9 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
       return;
     }
 
-    if (!buildings3DLayerRef.current) {
-      const layer = new Buildings3DOverlay(theme, baseType);
-      layer.addTo(map);
-      buildings3DLayerRef.current = layer;
-    } else {
-      buildings3DLayerRef.current.setAppearance(theme, baseType);
-    }
+    const layer = new Buildings3DOverlay(theme, baseType);
+    layer.addTo(map);
+    buildings3DLayerRef.current = layer;
 
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleLoad = () => {
@@ -512,8 +538,18 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       map.off('moveend zoomend', scheduleLoad);
+      if (buildings3DLayerRef.current) {
+        try {
+          if (map.hasLayer(buildings3DLayerRef.current)) {
+            map.removeLayer(buildings3DLayerRef.current);
+          }
+        } catch {
+          // Map may already be torn down on unmount
+        }
+        buildings3DLayerRef.current = null;
+      }
     };
-  }, [details.buildings3d, theme, baseType, loadVisibleBuildings]);
+  }, [details.buildings3d, loadVisibleBuildings]);
 
   // Keep 3D buildings appearance synced on theme/baseType change
   useEffect(() => {
@@ -522,9 +558,12 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
     }
   }, [theme, baseType]);
 
-  // Smoothly focus map on user GPS when explicitly requested
+  // Smoothly focus map on user GPS only when explicitly requested (gpsFocusSeq increments)
   useEffect(() => {
-    if (!gpsFocusSeq || !userGps || !mapRef.current) return;
+    if (!gpsFocusSeq || gpsFocusSeq === lastGpsFocusSeqRef.current || !userGps || !mapRef.current) {
+      return;
+    }
+    lastGpsFocusSeqRef.current = gpsFocusSeq;
     mapRef.current.flyTo([userGps.lat, userGps.lng], 15.5, {
       duration: 0.75,
     });
@@ -537,7 +576,10 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
     if (!map || !group) return;
     group.clearLayers();
 
-    if (routes.length === 0) return;
+    if (routes.length === 0) {
+      lastFittedRouteSigRef.current = '';
+      return;
+    }
 
     const ordered = [...routes].sort((a, b) =>
       a.choiceKey === selectedChoice ? 1 : b.choiceKey === selectedChoice ? -1 : 0,
@@ -571,8 +613,13 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
       }).addTo(group);
 
       line.on('click', () => onSelectChoice(route.choiceKey));
+      const label = getLocalizedRouteChoiceShortLabel(
+        lang,
+        route.choiceKey,
+        route.shortLabel === 'Step-free',
+      );
       line.bindTooltip(
-        `${getLocalizedRouteChoiceShortLabel(lang, route.choiceKey, route.shortLabel === 'Step-free')} · ${formatLocalizedDuration(lang, route.durationMinutes)}`,
+        `${escapeHtml(label)} · ${escapeHtml(formatLocalizedDuration(lang, route.durationMinutes))}`,
         {
           sticky: true,
           direction: 'top',
@@ -580,14 +627,28 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
       );
     }
 
-    if (boundsPoints.length >= 2) {
+    const primaryGeom = routes[0]?.geometry ?? [];
+    const firstPt = primaryGeom[0];
+    const lastPt = primaryGeom[primaryGeom.length - 1];
+    const routeSig =
+      firstPt && lastPt
+        ? `${firstPt.lat.toFixed(4)},${firstPt.lng.toFixed(4)}->${lastPt.lat.toFixed(4)},${lastPt.lng.toFixed(4)}:${routes.length}`
+        : '';
+
+    if (
+      boundsPoints.length >= 2 &&
+      !hasActivePlaceFocus &&
+      routeSig &&
+      routeSig !== lastFittedRouteSigRef.current
+    ) {
+      lastFittedRouteSigRef.current = routeSig;
       map.fitBounds(L.latLngBounds(boundsPoints), {
         paddingTopLeft: [48, 150],
         paddingBottomRight: [48, 220],
         maxZoom: 16,
       });
     }
-  }, [routes, selectedChoice, theme, lang, onSelectChoice]);
+  }, [routes, selectedChoice, theme, lang, onSelectChoice, hasActivePlaceFocus]);
 
   // Draw origin, destination, home pin, and live GPS location + accuracy halo
   useEffect(() => {
@@ -691,9 +752,11 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
         iconAnchor: [12, 12],
       });
 
-      const phoneLink = pt.phone
-        ? `<div style="margin-top:6px;"><a href="tel:${escapeHtml(pt.phone)}" style="color:#007B83;font-weight:700;text-decoration:underline;">Call ${escapeHtml(pt.phone)}</a></div>`
-        : '';
+      const cleanDial = pt.phone ? pt.phone.replace(/[^+\d]/g, '') : '';
+      const phoneLink =
+        pt.phone && cleanDial
+          ? `<div style="margin-top:6px;"><a href="tel:${escapeHtml(cleanDial)}" style="color:#007B83;font-weight:700;text-decoration:underline;">Call ${escapeHtml(pt.phone)}</a></div>`
+          : '';
 
       L.marker([pt.position.lat, pt.position.lng], { icon })
         .bindPopup(

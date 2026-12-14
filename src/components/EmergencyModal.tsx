@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { PhoneCall, Share2, Shield, Stethoscope, X, Check } from 'lucide-react';
 import type { NearbyInfrastructurePoint } from '../domain/commuterRouting';
 import type { LatLng } from '../domain/types';
+import { copyTextWithFallback } from '../lib/clipboard';
 import { t, type Lang } from '../i18n/translations';
 
 interface EmergencyModalProps {
@@ -29,6 +30,13 @@ export const EmergencyModal: React.FC<EmergencyModalProps> = ({
   nearbyHelp,
 }) => {
   const [sharedMsg, setSharedMsg] = useState(false);
+  const shareTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (shareTimerRef.current !== null) window.clearTimeout(shareTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -44,6 +52,14 @@ export const EmergencyModal: React.FC<EmergencyModalProps> = ({
   const nearestPolice = nearbyHelp.filter((p) => p.category === 'police').slice(0, 2);
   const nearestHospitals = nearbyHelp.filter((p) => p.category === 'hospital').slice(0, 2);
 
+  const cleanPersonalDial = emergencyContactPhone.replace(/[^+\d]/g, '');
+
+  const markShared = () => {
+    setSharedMsg(true);
+    if (shareTimerRef.current !== null) window.clearTimeout(shareTimerRef.current);
+    shareTimerRef.current = window.setTimeout(() => setSharedMsg(false), 3000);
+  };
+
   const handleShareLocation = async () => {
     const osmLink = `https://www.openstreetmap.org/?mlat=${currentPos.lat.toFixed(6)}&mlon=${currentPos.lng.toFixed(6)}#map=17/${currentPos.lat.toFixed(6)}/${currentPos.lng.toFixed(6)}`;
     const text = `Emergency location share via Nightmaps Chennai: ${osmLink} (${currentPos.lat.toFixed(5)}, ${currentPos.lng.toFixed(5)})`;
@@ -51,19 +67,14 @@ export const EmergencyModal: React.FC<EmergencyModalProps> = ({
     if (typeof navigator !== 'undefined' && navigator.share) {
       try {
         await navigator.share({ title: 'Live Location — Nightmaps Emergency', text, url: osmLink });
-        setSharedMsg(true);
+        markShared();
         return;
-      } catch {
-        // Fallback to clipboard
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
       }
     }
-    try {
-      await navigator.clipboard.writeText(text);
-      setSharedMsg(true);
-      setTimeout(() => setSharedMsg(false), 3000);
-    } catch {
-      // Clipboard unavailable
-    }
+    const ok = await copyTextWithFallback(text);
+    if (ok) markShared();
   };
 
   return (
@@ -131,9 +142,9 @@ export const EmergencyModal: React.FC<EmergencyModalProps> = ({
             </button>
           </div>
 
-          {emergencyContactPhone && (
+          {cleanPersonalDial && (
             <a
-              href={`tel:${emergencyContactPhone.replace(/[^+\d]/g, '')}`}
+              href={`tel:${cleanPersonalDial}`}
               className="w-full rounded-xl bg-[#EEF4FA] dark:bg-[#24323F] px-4 py-3 flex items-center justify-between gap-3 hover:opacity-90 transition-opacity"
             >
               <div>

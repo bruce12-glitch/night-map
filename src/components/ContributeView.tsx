@@ -17,6 +17,7 @@ import {
   type CommunityReportDoc,
   type ReportKind,
 } from '../lib/firestoreService';
+import { formatUserFacingError } from '../lib/firebase';
 import { t, type Lang } from '../i18n/translations';
 
 type ContributeTab = 'condition' | 'rating' | 'safe_spot';
@@ -194,7 +195,7 @@ export const ContributeView: React.FC<ContributeViewProps> = ({
       setDescription('');
       setConditionSuccess(t(lang, 'contributeSavedMsg'));
     } catch (err) {
-      setConditionError(err instanceof Error ? err.message : 'Unable to submit condition report.');
+      setConditionError(formatUserFacingError(err, 'Unable to submit condition report.'));
     } finally {
       setConditionBusy(false);
     }
@@ -251,7 +252,7 @@ export const ContributeView: React.FC<ContributeViewProps> = ({
       setRatingNote('');
       setRatingSuccess('Thank you — your lighting & footpath update has been recorded.');
     } catch (err) {
-      setRatingError(err instanceof Error ? err.message : 'Unable to save street rating.');
+      setRatingError(formatUserFacingError(err, 'Unable to save street rating.'));
     } finally {
       setRatingBusy(false);
     }
@@ -263,6 +264,12 @@ export const ContributeView: React.FC<ContributeViewProps> = ({
     setSpotSuccess(null);
     if (spotName.trim().length < 3 || spotArea.trim().length < 2) {
       setSpotError('Enter the place name (min 3 characters) and neighbourhood.');
+      return;
+    }
+    const cleanHours = spotHours.trim();
+    const cleanPhone = spotPhone.trim();
+    if ((cleanHours && cleanHours.length < 3) || (cleanPhone && cleanPhone.length < 3)) {
+      setSpotError('Optional hours and phone must be at least 3 characters if provided.');
       return;
     }
 
@@ -300,7 +307,7 @@ export const ContributeView: React.FC<ContributeViewProps> = ({
       setSpotPhone('');
       setSpotSuccess('Safe spot added to the Chennai community directory.');
     } catch (err) {
-      setSpotError(err instanceof Error ? err.message : 'Unable to add safe spot.');
+      setSpotError(formatUserFacingError(err, 'Unable to add safe spot.'));
     } finally {
       setSpotBusy(false);
     }

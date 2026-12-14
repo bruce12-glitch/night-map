@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Banknote,
@@ -41,6 +41,8 @@ import {
   type UnifiedPlaceResult,
 } from './lib/commuterApi';
 import {
+  checkIsModerator,
+  formatUserFacingError,
   isBootstrappedModerator,
   signInWithGoogle,
   signOutUser,
@@ -117,7 +119,38 @@ function loadLocalSavedPlaces(): SavedPlaceDoc[] {
   }
 }
 
+function loadLocalContact(): { name: string; phone: string } {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(LOCAL_CONTACT_KEY) || '{}');
+    return {
+      name: typeof parsed.name === 'string' ? parsed.name : '',
+      phone: typeof parsed.phone === 'string' ? parsed.phone : '',
+    };
+  } catch {
+    return { name: '', phone: '' };
+  }
+}
+
+function useIsDesktop(): boolean {
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 768px)').matches
+      : true,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(min-width: 768px)');
+    const onChange = () => setIsDesktop(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  return isDesktop;
+}
+
 export default function App() {
+  const isDesktop = useIsDesktop();
   const [activeTab, setActiveTab] = useState<PrimaryTab>('explore');
   const [desktopPanelOpen, setDesktopPanelOpen] = useState(true);
   const [journeysSubTab, setJourneysSubTab] = useState<'live' | 'ride'>('live');
@@ -156,28 +189,19 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
-  const isModerator = isBootstrappedModerator(user);
+  const [isModerator, setIsModerator] = useState(false);
 
   // Saved destinations (including Home) & emergency contact
   const [savedPlaces, setSavedPlaces] = useState<SavedPlaceDoc[]>(() => loadLocalSavedPlaces());
   const homePlace = useMemo(() => findHomePlace(savedPlaces), [savedPlaces]);
 
-  const [emergencyContactName, setEmergencyContactName] = useState<string>(() => {
-    try {
-      const parsed = JSON.parse(window.localStorage.getItem(LOCAL_CONTACT_KEY) || '{}');
-      return typeof parsed.name === 'string' ? parsed.name : '';
-    } catch {
-      return '';
-    }
-  });
-  const [emergencyContactPhone, setEmergencyContactPhone] = useState<string>(() => {
-    try {
-      const parsed = JSON.parse(window.localStorage.getItem(LOCAL_CONTACT_KEY) || '{}');
-      return typeof parsed.phone === 'string' ? parsed.phone : '';
-    } catch {
-      return '';
-    }
-  });
+  const [emergencyContactName, setEmergencyContactName] = useState<string>(
+    () => loadLocalContact().name,
+  );
+  const [emergencyContactPhone, setEmergencyContactPhone] = useState<string>(
+    () => loadLocalContact().phone,
+  );
+  const gpsNoticeTimerRef = useRef<number | null>(null);
 
   // Map, Current Location & Routing state
   const [origin, setOrigin] = useState<SelectedLocation>(DEFAULT_ORIGIN);
@@ -342,17 +366,53 @@ export default function App() {
     };
   }, [authReady, user?.uid]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setIsModerator(isBootstrappedModerator(user));
+    if (!user?.emailVerified) {
+      return;
+    }
+    void checkIsModerator(user).then((ok) => {
+      if (!cancelled) setIsModerator(ok);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid, user?.emailVerified]);
+
+  const showGpsNotice = useCallback((msg: string, durationMs: number) => {
+    setGpsNotice(msg);
+    if (gpsNoticeTimerRef.current !== null) {
+      window.clearTimeout(gpsNoticeTimerRef.current);
+    }
+    gpsNoticeTimerRef.current = window.setTimeout(() => {
+      gpsNoticeTimerRef.current = null;
+      setGpsNotice(null);
+    }, durationMs);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (gpsNoticeTimerRef.current !== null) window.clearTimeout(gpsNoticeTimerRef.current);
+    };
+  }, []);
+
   // Request live GPS location (with clear user feedback & map focus)
   const handleRequestGps = useCallback((setAsOrigin = false, silent = false) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       if (!silent) {
-        setGpsNotice('Location access is not supported by this browser.');
-        window.setTimeout(() => setGpsNotice(null), 4000);
+        showGpsNotice('Location access is not supported by this browser.', 4000);
       }
       return;
     }
     setGpsBusy(true);
-    if (!silent) setGpsNotice(null);
+    if (!silent) {
+      if (gpsNoticeTimerRef.current !== null) {
+        window.clearTimeout(gpsNoticeTimerRef.current);
+        gpsNoticeTimerRef.current = null;
+      }
+      setGpsNotice(null);
+    }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const next: LatLng = { lat: pos.coords.latitude, lng: pos.coords.longitude };
@@ -360,8 +420,7 @@ export default function App() {
         setUserGpsAccuracy(Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 45);
         if (!silent) {
           setGpsFocusSeq((s) => s + 1);
-          setGpsNotice(`Current location detected (${next.lat.toFixed(4)}, ${next.lng.toFixed(4)})`);
-          window.setTimeout(() => setGpsNotice(null), 3500);
+          showGpsNotice(`Current location detected (${next.lat.toFixed(4)}, ${next.lng.toFixed(4)})`, 3500);
         }
         if (setAsOrigin) {
           setOrigin({
@@ -375,17 +434,17 @@ export default function App() {
       (err) => {
         setGpsBusy(false);
         if (!silent) {
-          setGpsNotice(
+          showGpsNotice(
             err.code === 1
               ? 'Location permission blocked — enable GPS in browser settings to show your live pin.'
               : 'Could not determine your GPS signal right now. Showing Chennai map center.',
+            4500,
           );
-          window.setTimeout(() => setGpsNotice(null), 4500);
         }
       },
       { enableHighAccuracy: true, timeout: 9000, maximumAge: 30000 },
     );
-  }, []);
+  }, [showGpsNotice]);
 
   useEffect(() => {
     handleRequestGps(false, true);
@@ -407,7 +466,9 @@ export default function App() {
       })
       .catch((err) => {
         if (cancelled) return;
-        setRouteError(err instanceof Error ? err.message : 'Unable to calculate routes right now.');
+        setRoutes([]);
+        setFromOfflineCache(false);
+        setRouteError(formatUserFacingError(err, 'Unable to calculate routes right now.'));
       })
       .finally(() => {
         if (!cancelled) setRouteLoading(false);
@@ -491,6 +552,9 @@ export default function App() {
     try {
       await signOutUser();
       setSavedPlaces(loadLocalSavedPlaces());
+      const localContact = loadLocalContact();
+      setEmergencyContactName(localContact.name);
+      setEmergencyContactPhone(localContact.phone);
     } finally {
       setAuthBusy(false);
     }
@@ -564,12 +628,11 @@ export default function App() {
     lat: number;
     lng: number;
   }) => {
-    if (homePlace && user?.uid && user.emailVerified && !homePlace.id.startsWith('local-')) {
-      try {
-        await removeSavedPlace(user.uid, homePlace.id);
-      } catch {
-        // Continue saving new home
-      }
+    if (user?.uid && user.emailVerified) {
+      const priorHomes = savedPlaces.filter(
+        (p) => p.category === 'home' && !p.id.startsWith('local-'),
+      );
+      await Promise.allSettled(priorHomes.map((h) => removeSavedPlace(user.uid, h.id)));
     }
     await handleAddSavedPlace({
       label: home.label || 'Home',
@@ -612,6 +675,7 @@ export default function App() {
     if (tab === 'explore') {
       setSelectedPlace(null);
       setNearbyCategory(null);
+      setNearbyAnchor(null);
     }
     if (tab === activeTab) {
       setDesktopPanelOpen((prev) => !prev);
@@ -688,12 +752,13 @@ export default function App() {
           url: shareUrl,
         });
         return true;
-      } catch {
-        // Fall back to clipboard copy
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return false;
+        }
       }
     }
-    await copyTextWithFallback(shareUrl);
-    return true;
+    return copyTextWithFallback(shareUrl);
   };
 
   const selectedPlaceSavedMatch = useMemo(() => {
@@ -797,7 +862,7 @@ export default function App() {
           emergencyContactName={emergencyContactName}
           emergencyContactPhone={emergencyContactPhone}
           savedPlaces={savedPlaces}
-          currentMapCenter={userGps ?? origin.position}
+          currentMapCenter={mapCenter}
           onSignInGoogle={() => void handleGoogleSignIn()}
           onSignOut={() => void handleSignOut()}
           onSaveEmergencyContact={handleSaveEmergencyContact}
@@ -917,78 +982,86 @@ export default function App() {
           desktopPanelOpen ? 'w-[404px]' : 'w-0 border-r-0'
         }`}
       >
-        <div className={`w-[404px] h-full overflow-hidden flex flex-col ${desktopPanelOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
-          {activeTab === 'explore' ? (
-            selectedPlace ? (
-              <PlaceDetailsCard
-                lang={lang}
-                place={selectedPlace}
-                userOrigin={userGps ?? origin.position}
-                savedMatch={selectedPlaceSavedMatch}
-                onClose={() => setSelectedPlace(null)}
-                onDirectionsTo={handleDirectionsToPlace}
-                onSetAsStart={handleSetPlaceAsStart}
-                onSavePlace={handleAddSavedPlace}
-                onRemoveSavedPlace={handleDeleteSavedPlace}
-              />
-            ) : nearbyCategory ? (
-              <NearbyPlacesDrawer
-                lang={lang}
-                category={nearbyCategory}
-                places={nearbyPlaces}
-                loading={nearbyLoading}
-                onChangeCategory={setNearbyCategory}
-                onSelectPlace={handleInspectPlace}
-                onDirectionsTo={handleDirectionsToPlace}
-                onClose={() => {
-                  setNearbyCategory(null);
-                  setNearbyAnchor(null);
-                }}
-              />
+        <div
+          inert={!desktopPanelOpen ? true : undefined}
+          aria-hidden={!desktopPanelOpen}
+          className={`w-[404px] h-full overflow-hidden flex flex-col ${
+            desktopPanelOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          }`}
+        >
+          {isDesktop &&
+            (activeTab === 'explore' ? (
+              selectedPlace ? (
+                <PlaceDetailsCard
+                  key={selectedPlace.id}
+                  lang={lang}
+                  place={selectedPlace}
+                  userOrigin={userGps ?? origin.position}
+                  savedMatch={selectedPlaceSavedMatch}
+                  onClose={() => setSelectedPlace(null)}
+                  onDirectionsTo={handleDirectionsToPlace}
+                  onSetAsStart={handleSetPlaceAsStart}
+                  onSavePlace={handleAddSavedPlace}
+                  onRemoveSavedPlace={handleDeleteSavedPlace}
+                />
+              ) : nearbyCategory ? (
+                <NearbyPlacesDrawer
+                  lang={lang}
+                  category={nearbyCategory}
+                  places={nearbyPlaces}
+                  loading={nearbyLoading}
+                  onChangeCategory={setNearbyCategory}
+                  onSelectPlace={handleInspectPlace}
+                  onDirectionsTo={handleDirectionsToPlace}
+                  onClose={() => {
+                    setNearbyCategory(null);
+                    setNearbyAnchor(null);
+                  }}
+                />
+              ) : (
+                <ExploreDirectionsPanel
+                  lang={lang}
+                  origin={origin}
+                  destination={destination}
+                  homePlace={homePlace}
+                  userGps={userGps}
+                  savedPlaces={savedPlaces}
+                  routes={routes}
+                  selectedChoice={selectedChoice}
+                  preferStepFree={preferStepFree}
+                  weather={weather}
+                  loading={routeLoading}
+                  error={routeError}
+                  fromOfflineCache={fromOfflineCache}
+                  gpsBusy={gpsBusy}
+                  onChangeOrigin={setOrigin}
+                  onChangeDestination={setDestination}
+                  onSwap={handleSwapEnds}
+                  onUseCurrentLocation={() => handleRequestGps(true, false)}
+                  onQuickSaveHome={(place) => void handleSaveHome(place)}
+                  onSelectChoice={setSelectedChoice}
+                  onTogglePreferStepFree={() => setPreferStepFree((p) => !p)}
+                  onShareRoute={handleShareActiveRoute}
+                  onInspectPlace={handleInspectPlace}
+                  onOpenSetHome={() => setSetHomeOpen(true)}
+                  onStartLiveJourney={(route) => {
+                    setSelectedChoice(route.choiceKey);
+                    setJourneysSubTab('live');
+                    setActiveTab('journeys');
+                    setDesktopPanelOpen(true);
+                  }}
+                  onBookRide={() => {
+                    setJourneysSubTab('ride');
+                    setActiveTab('journeys');
+                    setDesktopPanelOpen(true);
+                  }}
+                />
+              )
             ) : (
-              <ExploreDirectionsPanel
-                lang={lang}
-                origin={origin}
-                destination={destination}
-                homePlace={homePlace}
-                userGps={userGps}
-                savedPlaces={savedPlaces}
-                routes={routes}
-                selectedChoice={selectedChoice}
-                preferStepFree={preferStepFree}
-                weather={weather}
-                loading={routeLoading}
-                error={routeError}
-                fromOfflineCache={fromOfflineCache}
-                gpsBusy={gpsBusy}
-                onChangeOrigin={setOrigin}
-                onChangeDestination={setDestination}
-                onSwap={handleSwapEnds}
-                onUseCurrentLocation={() => handleRequestGps(true, false)}
-                onQuickSaveHome={(place) => void handleSaveHome(place)}
-                onSelectChoice={setSelectedChoice}
-                onTogglePreferStepFree={() => setPreferStepFree((p) => !p)}
-                onShareRoute={handleShareActiveRoute}
-                onInspectPlace={handleInspectPlace}
-                onOpenSetHome={() => setSetHomeOpen(true)}
-                onStartLiveJourney={(route) => {
-                  setSelectedChoice(route.choiceKey);
-                  setJourneysSubTab('live');
-                  setActiveTab('journeys');
-                  setDesktopPanelOpen(true);
-                }}
-                onBookRide={() => {
-                  setJourneysSubTab('ride');
-                  setActiveTab('journeys');
-                  setDesktopPanelOpen(true);
-                }}
-              />
-            )
-          ) : (
-            <div className="flex-1 overflow-y-auto bg-white dark:bg-[#1F2022]">
-              {renderSecondaryDrawerContent()}
-            </div>
-          )}
+              <div className="flex-1 overflow-y-auto bg-white dark:bg-[#1F2022]">
+                {renderSecondaryDrawerContent()}
+              </div>
+            ))}
         </div>
 
         {/* Classic Google Maps Side-Panel Collapse / Expand Tongue */}
@@ -1050,6 +1123,7 @@ export default function App() {
                 haversineMetres(mapCenter, nearbyAnchor).toNumber() > 350,
             )}
             onSearchThisArea={() => setNearbyAnchor(mapCenter)}
+            hasActivePlaceFocus={Boolean(selectedPlace)}
           />
 
           {/* Desktop Floating Google Maps Category & Action Chips (Top-Left of Map) */}
@@ -1164,99 +1238,104 @@ export default function App() {
           </div>
 
           {/* Mobile-only Floating Search Pill & Draggable Bottom Sheet / Nearby / Place Details */}
-          <LocationSearchBar
-            lang={lang}
-            origin={origin}
-            destination={destination}
-            homePlace={homePlace}
-            userGps={userGps}
-            savedPlaces={savedPlaces}
-            activeNearbyCategory={nearbyCategory}
-            onChangeOrigin={(loc) => {
-              setOrigin(loc);
-              setSelectedPlace(null);
-              setNearbyCategory(null);
-              setNearbyAnchor(null);
-            }}
-            onChangeDestination={(loc) => {
-              setDestination(loc);
-              setSelectedPlace(null);
-              setNearbyCategory(null);
-              setNearbyAnchor(null);
-            }}
-            onSwap={handleSwapEnds}
-            onUseCurrentLocation={() => handleRequestGps(true, false)}
-            onOpenSetHome={() => setSetHomeOpen(true)}
-            onGoHome={() => {
-              if (homePlace) handleNavigateHome(homePlace);
-              else setSetHomeOpen(true);
-            }}
-            onQuickSaveHome={(place) => void handleSaveHome(place)}
-            onOpenContribute={() => setActiveTab('contribute')}
-            onOpenNearbyCategory={handleOpenNearbyCategory}
-            onInspectPlace={handleInspectPlace}
-            onOpenSos={() => setSosOpen(true)}
-            gpsBusy={gpsBusy}
-          />
-
-          {selectedPlace ? (
-            <div className="md:hidden absolute left-0 right-0 bottom-0 z-[450] max-h-[60dvh] h-[54dvh] rounded-t-[26px] overflow-hidden border-t border-[#DADCE0] dark:border-[#3C4043] gmap-shadow-lg bg-white dark:bg-[#1F2022]">
-              <PlaceDetailsCard
+          {!isDesktop && (
+            <>
+              <LocationSearchBar
                 lang={lang}
-                place={selectedPlace}
-                userOrigin={userGps ?? origin.position}
-                savedMatch={selectedPlaceSavedMatch}
-                onClose={() => setSelectedPlace(null)}
-                onDirectionsTo={handleDirectionsToPlace}
-                onSetAsStart={handleSetPlaceAsStart}
-                onSavePlace={handleAddSavedPlace}
-                onRemoveSavedPlace={handleDeleteSavedPlace}
-              />
-            </div>
-          ) : nearbyCategory ? (
-            <div className="md:hidden absolute left-0 right-0 bottom-0 z-[450] max-h-[56dvh] h-[50dvh] rounded-t-[26px] overflow-hidden border-t border-[#DADCE0] dark:border-[#3C4043] gmap-shadow-lg bg-white dark:bg-[#1F2022]">
-              <NearbyPlacesDrawer
-                lang={lang}
-                category={nearbyCategory}
-                places={nearbyPlaces}
-                loading={nearbyLoading}
-                onChangeCategory={setNearbyCategory}
-                onSelectPlace={handleInspectPlace}
-                onDirectionsTo={handleDirectionsToPlace}
-                onClose={() => {
+                origin={origin}
+                destination={destination}
+                homePlace={homePlace}
+                userGps={userGps}
+                savedPlaces={savedPlaces}
+                activeNearbyCategory={nearbyCategory}
+                onChangeOrigin={(loc) => {
+                  setOrigin(loc);
+                  setSelectedPlace(null);
                   setNearbyCategory(null);
                   setNearbyAnchor(null);
                 }}
+                onChangeDestination={(loc) => {
+                  setDestination(loc);
+                  setSelectedPlace(null);
+                  setNearbyCategory(null);
+                  setNearbyAnchor(null);
+                }}
+                onSwap={handleSwapEnds}
+                onUseCurrentLocation={() => handleRequestGps(true, false)}
+                onOpenSetHome={() => setSetHomeOpen(true)}
+                onGoHome={() => {
+                  if (homePlace) handleNavigateHome(homePlace);
+                  else setSetHomeOpen(true);
+                }}
+                onQuickSaveHome={(place) => void handleSaveHome(place)}
+                onOpenContribute={() => setActiveTab('contribute')}
+                onOpenNearbyCategory={handleOpenNearbyCategory}
+                onInspectPlace={handleInspectPlace}
+                onOpenSos={() => setSosOpen(true)}
+                gpsBusy={gpsBusy}
               />
-            </div>
-          ) : (
-            <RouteBottomSheet
-              lang={lang}
-              routes={routes}
-              selectedChoice={selectedChoice}
-              preferStepFree={preferStepFree}
-              onSelectChoice={setSelectedChoice}
-              onTogglePreferStepFree={() => setPreferStepFree((p) => !p)}
-              onShareRoute={handleShareActiveRoute}
-              weather={weather}
-              loading={routeLoading}
-              error={routeError}
-              fromOfflineCache={fromOfflineCache}
-              onStartLiveJourney={(route) => {
-                setSelectedChoice(route.choiceKey);
-                setJourneysSubTab('live');
-                setActiveTab('journeys');
-              }}
-              onBookRide={() => {
-                setJourneysSubTab('ride');
-                setActiveTab('journeys');
-              }}
-            />
+
+              {selectedPlace ? (
+                <div className="md:hidden absolute left-0 right-0 bottom-0 z-[450] max-h-[60dvh] h-[54dvh] rounded-t-[26px] overflow-hidden border-t border-[#DADCE0] dark:border-[#3C4043] gmap-shadow-lg bg-white dark:bg-[#1F2022]">
+                  <PlaceDetailsCard
+                    key={selectedPlace.id}
+                    lang={lang}
+                    place={selectedPlace}
+                    userOrigin={userGps ?? origin.position}
+                    savedMatch={selectedPlaceSavedMatch}
+                    onClose={() => setSelectedPlace(null)}
+                    onDirectionsTo={handleDirectionsToPlace}
+                    onSetAsStart={handleSetPlaceAsStart}
+                    onSavePlace={handleAddSavedPlace}
+                    onRemoveSavedPlace={handleDeleteSavedPlace}
+                  />
+                </div>
+              ) : nearbyCategory ? (
+                <div className="md:hidden absolute left-0 right-0 bottom-0 z-[450] max-h-[56dvh] h-[50dvh] rounded-t-[26px] overflow-hidden border-t border-[#DADCE0] dark:border-[#3C4043] gmap-shadow-lg bg-white dark:bg-[#1F2022]">
+                  <NearbyPlacesDrawer
+                    lang={lang}
+                    category={nearbyCategory}
+                    places={nearbyPlaces}
+                    loading={nearbyLoading}
+                    onChangeCategory={setNearbyCategory}
+                    onSelectPlace={handleInspectPlace}
+                    onDirectionsTo={handleDirectionsToPlace}
+                    onClose={() => {
+                      setNearbyCategory(null);
+                      setNearbyAnchor(null);
+                    }}
+                  />
+                </div>
+              ) : (
+                <RouteBottomSheet
+                  lang={lang}
+                  routes={routes}
+                  selectedChoice={selectedChoice}
+                  preferStepFree={preferStepFree}
+                  onSelectChoice={setSelectedChoice}
+                  onTogglePreferStepFree={() => setPreferStepFree((p) => !p)}
+                  onShareRoute={handleShareActiveRoute}
+                  weather={weather}
+                  loading={routeLoading}
+                  error={routeError}
+                  fromOfflineCache={fromOfflineCache}
+                  onStartLiveJourney={(route) => {
+                    setSelectedChoice(route.choiceKey);
+                    setJourneysSubTab('live');
+                    setActiveTab('journeys');
+                  }}
+                  onBookRide={() => {
+                    setJourneysSubTab('ride');
+                    setActiveTab('journeys');
+                  }}
+                />
+              )}
+            </>
           )}
         </div>
 
         {/* Mobile-only Full-Screen Container for Contribute / Journeys / Safety / Profile */}
-        {activeTab !== 'explore' && (
+        {!isDesktop && activeTab !== 'explore' && (
           <div className="md:hidden h-[calc(100dvh-64px)] overflow-y-auto bg-[#F2F5F7] dark:bg-[#1F2022]">
             {/* Compact Mobile Top Bar for non-map screens (with Theme, Tamil & SOS) */}
             <div className="sticky top-0 z-20 h-13 px-4 bg-white/95 dark:bg-[#1F2022]/95 backdrop-blur-md border-b border-[#E3E8EC] dark:border-[#3C4043] flex items-center justify-between">

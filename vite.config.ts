@@ -47,15 +47,16 @@ export default defineConfig(() => {
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          navigateFallbackDenylist: [/^\/api\//],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           runtimeCaching: [
             {
-              urlPattern: /^https:\/\/tile\.openstreetmap\.org\/.*/i,
+              urlPattern: /^https:\/\/(tile\.openstreetmap\.org|server\.arcgisonline\.com|tile\.opentopomap\.org)\/.*/i,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'nightmaps-osm-tiles',
+                cacheName: 'nightmaps-map-tiles',
                 expiration: {
-                  maxEntries: 250,
+                  maxEntries: 300,
                   maxAgeSeconds: 60 * 60 * 24 * 7,
                 },
                 cacheableResponse: { statuses: [0, 200] },

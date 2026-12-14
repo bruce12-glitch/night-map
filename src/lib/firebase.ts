@@ -7,7 +7,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { doc, getDoc, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
@@ -30,17 +30,6 @@ export interface FirestoreErrorInfo {
   error: string;
   operationType: OperationType;
   path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
-  };
 }
 
 export function handleFirestoreError(
@@ -50,37 +39,31 @@ export function handleFirestoreError(
 ): never {
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  console.error('Firestore Error:', errInfo.operationType, errInfo.path ?? '', errInfo.error);
   throw new Error(JSON.stringify(errInfo));
 }
 
-export async function testConnection(): Promise<boolean> {
+export function formatUserFacingError(
+  err: unknown,
+  fallback = 'Something went wrong. Please try again.',
+): string {
+  if (!(err instanceof Error) || !err.message) return fallback;
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-    return true;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-      return false;
+    const parsed = JSON.parse(err.message) as Partial<FirestoreErrorInfo>;
+    if (parsed && typeof parsed.error === 'string' && parsed.error.trim()) {
+      return parsed.error;
     }
-    // Permission denied on /test/connection still proves server connectivity
-    return true;
+  } catch {
+    // Plain error message
   }
+  return err.message;
+}
+
+export async function testConnection(): Promise<boolean> {
+  return typeof navigator === 'undefined' ? true : navigator.onLine;
 }
 
 export async function signInWithGoogle(): Promise<User> {
@@ -99,4 +82,15 @@ export function subscribeAuth(callback: (user: User | null) => void): () => void
 export function isBootstrappedModerator(user: User | null): boolean {
   if (!user || !user.emailVerified || !user.email) return false;
   return user.email.toLowerCase() === 'iambruce0012@gmail.com';
+}
+
+export async function checkIsModerator(user: User | null): Promise<boolean> {
+  if (!user || !user.emailVerified) return false;
+  if (isBootstrappedModerator(user)) return true;
+  try {
+    const snap = await getDoc(doc(db, 'admins', user.uid));
+    return snap.exists();
+  } catch {
+    return false;
+  }
 }

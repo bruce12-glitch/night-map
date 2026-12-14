@@ -173,3 +173,27 @@ test('Overnight schedule window wraps accurately across midnight in Asia/Kolkata
   // Monday 2026-12-14 06:00 IST == 2026-12-14T00:30:00Z
   assert.equal(isWithinAccessWindow(overnightWindow, Date.parse('2026-12-14T00:30:00.000Z')), false);
 });
+
+test('NaN maxExtraMinutes and pre-opening gate times fail safely', () => {
+  const snapshot = buildGraphSnapshot(1, '20:15');
+  const notices = createInitialNotices();
+
+  // NaN maxExtraMinutes must default cleanly to 0 rather than bypassing budget bounds
+  const resNaN = computeCampusRoutes(snapshot, notices, {
+    originId: 'node-S',
+    destinationId: 'node-D',
+    departAtUtc: DEPART_2000_IST_UTC,
+    maxExtraMinutes: Number.NaN,
+  });
+  assert.equal(resNaN.options.length, 1);
+  assert.equal(resNaN.options[0].durationMinutes, 9);
+
+  // Walking at 04:00 IST (22:30Z prior UTC day) hits 05:30 IST gate opening message rather than "gate closing"
+  const earlyRes = computeCampusRoutes(snapshot, notices, {
+    originId: 'node-S',
+    destinationId: 'node-D',
+    departAtUtc: '2026-12-12T22:30:00.000Z',
+    maxExtraMinutes: 5,
+  });
+  assert.ok(earlyRes.excludedReasons.some((r) => r.includes('opening')));
+});

@@ -82,7 +82,7 @@ const RouteRequestSchema = z
 
 const ReportCreateSchema = z
   .object({
-    segmentId: z.string().min(1).max(64),
+    segmentId: z.string().trim().min(1).max(64),
     category: z.enum([
       'lighting_fault',
       'obstruction',
@@ -90,7 +90,7 @@ const ReportCreateSchema = z
       'perceived_isolation',
     ]),
     observedAtUtc: z.string().datetime({ offset: true }),
-    note: z.string().min(6).max(320),
+    note: z.string().trim().min(6).max(320),
   })
   .strict();
 
@@ -98,27 +98,31 @@ const ReviewActionSchema = z
   .object({
     expectedVersion: z.number().int().min(1),
     action: z.enum(['publish_notice', 'link_notice', 'dismiss']),
-    reason: z.string().min(4).max(240),
-    noticeSummary: z.string().min(6).max(240).optional(),
+    reason: z.string().trim().min(4).max(240),
+    noticeSummary: z.string().trim().min(6).max(240).optional(),
     expiresInHours: z.number().int().min(1).max(168).optional(),
-    existingNoticeId: z.string().min(1).max(64).optional(),
+    existingNoticeId: z.string().trim().min(1).max(64).optional(),
   })
   .strict()
   .refine(
-    (data) => data.action !== 'publish_notice' || (typeof data.noticeSummary === 'string' && data.noticeSummary.trim().length >= 6),
+    (data) => data.action !== 'publish_notice' || (typeof data.noticeSummary === 'string' && data.noticeSummary.length >= 6),
     { message: 'Publishing a public notice requires a separate public noticeSummary (minimum 6 characters).' },
+  )
+  .refine(
+    (data) => data.action !== 'link_notice' || (typeof data.existingNoticeId === 'string' && data.existingNoticeId.length >= 1),
+    { message: 'Linking a duplicate report requires existingNoticeId.' },
   );
 
 const WithdrawNoticeSchema = z
   .object({
-    reason: z.string().min(4).max(240),
+    reason: z.string().trim().min(4).max(240),
   })
   .strict();
 
 const HandoffSchema = z
   .object({
     providerId: z.enum(['uber', 'ola', 'rapido']),
-    pickupId: z.string().min(1).max(64),
+    pickupId: z.string().trim().min(1).max(64),
   })
   .strict();
 
@@ -131,20 +135,20 @@ const LatLngSchema = z
 
 const AreaRatingSchema = z
   .object({
-    zoneId: z.string().min(1).max(64),
-    segmentId: z.string().min(1).max(64).nullable().optional(),
+    zoneId: z.string().trim().min(1).max(64),
+    segmentId: z.string().trim().min(1).max(64).nullable().optional(),
     stars: z.number().int().min(1).max(5),
     lightingStars: z.number().int().min(1).max(5),
     residentialPresence: z.enum(['strong_guards', 'moderate_activity', 'isolated']),
     gatheringObserved: z.boolean(),
-    comment: z.string().max(320),
+    comment: z.string().trim().max(320),
   })
   .strict();
 
 const MishapUploadSchema = z
   .object({
-    zoneId: z.string().min(1).max(64),
-    segmentId: z.string().min(1).max(64).nullable().optional(),
+    zoneId: z.string().trim().min(1).max(64),
+    segmentId: z.string().trim().min(1).max(64).nullable().optional(),
     category: z.enum([
       'late_night_gathering',
       'news_reported_incident',
@@ -155,12 +159,12 @@ const MishapUploadSchema = z
       'other_mishap',
     ]),
     severity: z.enum(['advisory', 'high_alert', 'critical']),
-    title: z.string().min(4).max(120),
-    description: z.string().min(8).max(500),
+    title: z.string().trim().min(2).max(120),
+    description: z.string().trim().min(8).max(500),
     position: LatLngSchema,
     occurredAtUtc: z.string().datetime({ offset: true }),
-    activeHoursNote: z.string().max(60).optional(),
-    attachmentName: z.string().max(120).nullable().optional(),
+    activeHoursNote: z.string().trim().max(60).optional(),
+    attachmentName: z.string().trim().max(120).nullable().optional(),
     attachmentMime: z
       .enum(['image/jpeg', 'image/png', 'image/webp', 'audio/webm', 'audio/mpeg', 'audio/wav'])
       .nullable()
@@ -171,21 +175,21 @@ const MishapUploadSchema = z
 
 const NewsSafetySchema = z
   .object({
-    areaQuery: z.string().min(2).max(120),
-    zoneId: z.string().min(1).max(64).nullable().optional(),
+    areaQuery: z.string().trim().min(2).max(120),
+    zoneId: z.string().trim().min(1).max(64).nullable().optional(),
   })
   .strict();
 
 const StartTripSchema = z
   .object({
-    originLabel: z.string().min(2).max(120),
-    destinationLabel: z.string().min(2).max(120),
-    zoneId: z.string().min(1).max(64),
+    originLabel: z.string().trim().min(2).max(120),
+    destinationLabel: z.string().trim().min(2).max(120),
+    zoneId: z.string().trim().min(1).max(64),
     routeGeometry: z.array(LatLngSchema).min(2).max(80),
-    emergencyContactName: z.string().min(2).max(80),
-    emergencyContactPhone: z.string().min(4).max(24),
+    emergencyContactName: z.string().trim().min(2).max(80),
+    emergencyContactPhone: z.string().trim().min(4).max(24),
     microphoneEnabled: z.boolean(),
-    voiceTriggerPhrase: z.string().min(3).max(40),
+    voiceTriggerPhrase: z.string().trim().min(3).max(40),
   })
   .strict();
 
@@ -198,32 +202,32 @@ const TripTelemetrySchema = z
 
 const SosTriggerSchema = z
   .object({
-    tripId: z.string().min(1).max(64).nullable().optional(),
+    tripId: z.string().trim().min(1).max(64).nullable().optional(),
     triggerType: z.enum(['wrong_turn_auto', 'prolonged_stop_auto', 'voice_command', 'manual_sos']),
     position: LatLngSchema,
-    zoneId: z.string().min(1).max(64),
-    detail: z.string().min(4).max(300),
+    zoneId: z.string().trim().min(1).max(64),
+    detail: z.string().trim().min(4).max(300),
   })
   .strict();
 
 const MarketplaceDispatchSchema = z
   .object({
-    responderId: z.string().min(1).max(64),
+    responderId: z.string().trim().min(1).max(64),
     urgency: z.enum(['safe_haven_checkin', 'escort_request', 'urgent_sos']),
-    note: z.string().min(3).max(280),
+    note: z.string().trim().min(3).max(280),
   })
   .strict();
 
 const MarketplaceEnrollSchema = z
   .object({
     tier: z.enum(['police', 'transit_security', 'shopkeeper_guard']),
-    zoneId: z.string().min(1).max(64),
-    zoneName: z.string().min(2).max(80),
-    name: z.string().min(3).max(100),
-    roleTitle: z.string().min(3).max(80),
-    openHours: z.string().min(3).max(60),
-    phoneDisplay: z.string().min(3).max(40),
-    capabilities: z.array(z.string().min(2).max(60)).min(1).max(4),
+    zoneId: z.string().trim().min(1).max(64),
+    zoneName: z.string().trim().min(2).max(80),
+    name: z.string().trim().min(3).max(100),
+    roleTitle: z.string().trim().min(3).max(80),
+    openHours: z.string().trim().min(3).max(60),
+    phoneDisplay: z.string().trim().min(3).max(40),
+    capabilities: z.array(z.string().trim().min(2).max(60)).min(1).max(4),
     position: LatLngSchema,
   })
   .strict();
@@ -281,6 +285,17 @@ function sendError(
   });
 }
 
+const MAX_RATE_LIMIT_KEYS = 5000;
+const TRACE_ID_REGEX = /^[a-zA-Z0-9._:-]{1,64}$/;
+
+function asyncHandler(
+  fn: (req: TracedRequest, res: Response, next: NextFunction) => Promise<unknown> | unknown,
+) {
+  return (req: TracedRequest, res: Response, next: NextFunction) => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
+}
+
 function createRateLimiter(options: { windowMs: number; max: number }) {
   const hits = new Map<string, number[]>();
   return (req: TracedRequest, res: Response, next: NextFunction) => {
@@ -294,12 +309,19 @@ function createRateLimiter(options: { windowMs: number; max: number }) {
       return sendError(res, 429, 'RATE_LIMITED', 'Too many requests. Please slow down and try again.', req.traceId);
     }
     recent.push(now);
+    // Refresh insertion order for LRU eviction if map reaches cap
+    hits.delete(key);
     hits.set(key, recent);
-    if (hits.size > 5000) {
+    if (hits.size > MAX_RATE_LIMIT_KEYS) {
       for (const [k, timestamps] of hits) {
         if (timestamps.length === 0 || timestamps[timestamps.length - 1] <= cutoff) {
           hits.delete(k);
         }
+      }
+      while (hits.size > MAX_RATE_LIMIT_KEYS) {
+        const oldestKey = hits.keys().next().value;
+        if (!oldestKey) break;
+        hits.delete(oldestKey);
       }
     }
     return next();
@@ -308,24 +330,26 @@ function createRateLimiter(options: { windowMs: number; max: number }) {
 
 async function startServer() {
   const app = express();
-  app.set('trust proxy', 1);
-  app.use(express.json({ limit: '64kb' }));
+  app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : false);
 
   const proxyRateLimit = createRateLimiter({ windowMs: 60_000, max: 45 });
   const writeRateLimit = createRateLimiter({ windowMs: 60_000, max: 20 });
+  const telemetryRateLimit = createRateLimiter({ windowMs: 60_000, max: 60 });
 
-  // Attach defensive headers, trace_id, & optional Bearer token verification on every request
+  // Attach defensive headers, validated trace_id, & optional Bearer token verification before body parsing
   app.use((req: TracedRequest, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('X-Frame-Options', 'DENY');
     const incoming = req.header('X-Trace-Id')?.trim();
-    const traceId = incoming && incoming.length <= 64 ? incoming : crypto.randomUUID();
+    const traceId = incoming && TRACE_ID_REGEX.test(incoming) ? incoming : crypto.randomUUID();
     req.traceId = traceId;
     res.setHeader('X-Trace-Id', traceId);
     req.principal = verifySessionToken(req.header('Authorization'));
     next();
   });
+
+  app.use(express.json({ limit: '64kb' }));
 
   // Independently sourced transit places cannot be passed to the walking router.
   let directory: ReturnType<typeof openTransit> | null = null;
@@ -334,7 +358,7 @@ async function startServer() {
   } catch (err) {
     console.error('Transit SQLite directory could not be initialized:', err);
   }
-  app.get('/api/v1/transit/stops', (req: Request, res: Response) => {
+  app.get('/api/v1/transit/stops', proxyRateLimit, (req: Request, res: Response) => {
     if (!directory) {
       res.status(503).json({ error: 'Transit directory unavailable' });
       return;
@@ -347,7 +371,7 @@ async function startServer() {
     : '2026-12-13T00:00:00Z';
 
   // --- Production OpenStreetMap Pedestrian Routing, Weather, Infrastructure, Nearby & Search ---
-  app.post('/api/v1/osm/route', proxyRateLimit, async (req: TracedRequest, res: Response) => {
+  app.post('/api/v1/osm/route', proxyRateLimit, asyncHandler(async (req: TracedRequest, res: Response) => {
     const parsed = OsmRouteSchema.safeParse(req.body);
     if (!parsed.success) {
       return sendError(res, 400, 'VALIDATION_ERROR', 'Provide valid origin and destination coordinates.', req.traceId);
@@ -357,9 +381,9 @@ async function startServer() {
     });
     res.setHeader('Cache-Control', 'private, no-store');
     return res.json(result);
-  });
+  }));
 
-  app.get('/api/v1/weather', async (req: TracedRequest, res: Response) => {
+  app.get('/api/v1/weather', proxyRateLimit, asyncHandler(async (req: TracedRequest, res: Response) => {
     const lat = Number(req.query.lat ?? 13.0827);
     const lng = Number(req.query.lng ?? 80.2707);
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
@@ -368,14 +392,18 @@ async function startServer() {
     const weather = await fetchChennaiWeather({ lat, lng });
     res.setHeader('Cache-Control', 'no-store');
     return res.json({ weather });
-  });
+  }));
 
   app.get('/api/v1/infrastructure', (req: TracedRequest, res: Response) => {
-    const lat = Number(req.query.lat ?? 13.0111);
-    const lng = Number(req.query.lng ?? 80.2358);
+    const hasLat = req.query.lat !== undefined;
+    const hasLng = req.query.lng !== undefined;
+    const lat = hasLat ? Number(req.query.lat) : 13.0111;
+    const lng = hasLng ? Number(req.query.lng) : 80.2358;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Invalid coordinates for infrastructure query.', req.traceId);
+    }
     const category = typeof req.query.category === 'string' ? req.query.category.trim() : '';
-    const refPos =
-      Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : { lat: 13.0111, lng: 80.2358 };
+    const refPos = { lat, lng };
 
     const items = CHENNAI_VERIFIED_INFRASTRUCTURE.filter((p) => !category || p.category === category)
       .map((p) => ({
@@ -388,7 +416,7 @@ async function startServer() {
     return res.json({ items });
   });
 
-  app.get('/api/v1/nearby', proxyRateLimit, async (req: TracedRequest, res: Response) => {
+  app.get('/api/v1/nearby', proxyRateLimit, asyncHandler(async (req: TracedRequest, res: Response) => {
     const lat = Number(req.query.lat ?? 13.0111);
     const lng = Number(req.query.lng ?? 80.2358);
     const rawCat = String(req.query.category ?? 'all').trim().toLowerCase();
@@ -598,10 +626,10 @@ async function startServer() {
       items: deduped.slice(0, 24),
       totalCount: deduped.length,
     });
-  });
+  }));
 
-  app.get('/api/v1/search', proxyRateLimit, async (req: TracedRequest, res: Response) => {
-    const q = String(req.query.q ?? '').trim();
+  app.get('/api/v1/search', proxyRateLimit, asyncHandler(async (req: TracedRequest, res: Response) => {
+    const q = (typeof req.query.q === 'string' ? req.query.q : '').trim().slice(0, 120);
     const ql = q.toLowerCase();
 
     const featured = CHENNAI_FEATURED_PLACES.filter((p) => {
@@ -658,7 +686,7 @@ async function startServer() {
     return res.json({
       places: [...featured, ...infraMatches, ...osmMatches].slice(0, 16),
     });
-  });
+  }));
 
   app.post('/api/v1/pickups/validate', (req: TracedRequest, res: Response) => {
     const parsed = ValidatePickupSchema.safeParse(req.body);
@@ -686,11 +714,17 @@ async function startServer() {
     });
   });
 
-  app.get('/api/v1/personas', (_req: Request, res: Response) => {
-    res.json({ personas: DEMO_PERSONAS });
+  app.get('/api/v1/personas', (req: TracedRequest, res: Response) => {
+    if (IS_PROD) {
+      return sendError(res, 403, 'DEMO_AUTH_DISABLED', 'Demo personas are disabled in production.', req.traceId);
+    }
+    return res.json({ personas: DEMO_PERSONAS });
   });
 
-  app.post('/api/v1/session', (req: TracedRequest, res: Response) => {
+  app.post('/api/v1/session', writeRateLimit, (req: TracedRequest, res: Response) => {
+    if (IS_PROD) {
+      return sendError(res, 403, 'DEMO_AUTH_DISABLED', 'Demo session tokens are disabled in production.', req.traceId);
+    }
     const parsed = SessionSchema.safeParse(req.body);
     if (!parsed.success) {
       return sendError(res, 400, 'VALIDATION_ERROR', 'Invalid persona selection.', req.traceId);
@@ -775,7 +809,7 @@ async function startServer() {
   });
 
   // --- Student Condition Reporting (Private, Idempotent) ---
-  app.post('/api/v1/reports', async (req: TracedRequest, res: Response, next: NextFunction) => {
+  app.post('/api/v1/reports', writeRateLimit, async (req: TracedRequest, res: Response, next: NextFunction) => {
     try {
       if (!req.principal) {
         return sendError(
@@ -851,7 +885,7 @@ async function startServer() {
     return res.json(store.getModeratorQueue(Date.now()));
   });
 
-  app.post('/api/v1/reviews/:reportId', async (req: TracedRequest, res: Response, next: NextFunction) => {
+  app.post('/api/v1/reviews/:reportId', writeRateLimit, async (req: TracedRequest, res: Response, next: NextFunction) => {
     try {
       if (!req.principal) {
         return sendError(res, 401, 'AUTH_REQUIRED', 'Moderator authentication required.', req.traceId);
@@ -901,6 +935,7 @@ async function startServer() {
 
   app.post(
     '/api/v1/notices/:noticeId/withdraw',
+    writeRateLimit,
     async (req: TracedRequest, res: Response, next: NextFunction) => {
       try {
         if (!req.principal) {
@@ -946,7 +981,7 @@ async function startServer() {
   );
 
   // --- Ride Handoff Attempt Logging (No coordinates/URLs logged) ---
-  app.post('/api/v1/handoffs', async (req: TracedRequest, res: Response, next: NextFunction) => {
+  app.post('/api/v1/handoffs', writeRateLimit, async (req: TracedRequest, res: Response, next: NextFunction) => {
     try {
       const parsed = HandoffSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -1023,10 +1058,12 @@ async function startServer() {
           res,
           400,
           'VALIDATION_ERROR',
-          'Provide a clear incident title (min 4 chars), description (min 8 chars), and valid location.',
+          'Provide a clear incident title (min 2 chars), description (min 8 chars), and valid location.',
           req.traceId,
         );
       }
+      // Unauthenticated guest submissions enter as advisories only (never unverified high/critical overrides)
+      const effectiveSeverity = req.principal ? parsed.data.severity : 'advisory';
       const out = await store.submitMishapReport({
         idempotencyKey,
         actorId: req.principal?.memberId ?? 'guest-traveler',
@@ -1035,7 +1072,7 @@ async function startServer() {
         zoneId: parsed.data.zoneId,
         segmentId: parsed.data.segmentId ?? null,
         category: parsed.data.category,
-        severity: parsed.data.severity,
+        severity: effectiveSeverity,
         title: parsed.data.title,
         description: parsed.data.description,
         position: parsed.data.position,
@@ -1074,8 +1111,14 @@ async function startServer() {
       res.setHeader('Cache-Control', 'private, no-store');
       return res.status(200).json({ brief });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unable to fetch grounded local safety news.';
-      return sendError(res, 502, 'NEWS_GROUNDING_FAILED', msg, req.traceId);
+      console.error('News grounding failed:', err instanceof Error ? err.message : err);
+      return sendError(
+        res,
+        502,
+        'NEWS_GROUNDING_FAILED',
+        'Live grounded safety news check is currently unavailable.',
+        req.traceId,
+      );
     }
   });
 
@@ -1131,6 +1174,7 @@ async function startServer() {
 
   app.post(
     '/api/v1/trips/:tripId/telemetry',
+    telemetryRateLimit,
     async (req: TracedRequest, res: Response, next: NextFunction) => {
       try {
         if (!req.principal) {
@@ -1159,6 +1203,7 @@ async function startServer() {
 
   app.post(
     '/api/v1/trips/:tripId/complete',
+    writeRateLimit,
     async (req: TracedRequest, res: Response, next: NextFunction) => {
       try {
         if (!req.principal) {
@@ -1262,7 +1307,8 @@ async function startServer() {
           idempotencyKey,
           actorId: req.principal?.memberId ?? 'guest-traveler',
           actorRole: req.principal?.role ?? 'anonymous',
-          tier: parsed.data.tier,
+          // Public/non-moderator nominations cannot self-assign official police or transit security tiers
+          tier: req.principal?.role === 'moderator' ? parsed.data.tier : 'shopkeeper_guard',
           zoneId: parsed.data.zoneId,
           zoneName: parsed.data.zoneName,
           name: parsed.data.name,
@@ -1291,15 +1337,20 @@ async function startServer() {
     });
   });
 
-  app.get('/api/v1/map-overlays/traffic', async (_req: TracedRequest, res: Response) => {
+  app.get('/api/v1/map-overlays/traffic', proxyRateLimit, asyncHandler(async (_req: TracedRequest, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
+    const cutoffMs = Date.now() - 12 * 60 * 60 * 1000;
     const activeAreas = store
       .getMishapReports()
-      .filter((m) => m.severity === 'critical' || m.severity === 'high_alert')
+      .filter(
+        (m) =>
+          (m.severity === 'critical' || m.severity === 'high_alert') &&
+          Date.parse(m.createdAtUtc) >= cutoffMs,
+      )
       .map((m) => m.title);
     const data = await getTrafficOverlays(activeAreas);
     return res.json(data);
-  });
+  }));
 
   app.get('/api/v1/map-overlays/bicycling', (_req: TracedRequest, res: Response) => {
     res.setHeader('Cache-Control', 'public, max-age=300');
@@ -1309,7 +1360,7 @@ async function startServer() {
     });
   });
 
-  app.get('/api/v1/map-overlays/buildings', proxyRateLimit, async (req: TracedRequest, res: Response) => {
+  app.get('/api/v1/map-overlays/buildings', proxyRateLimit, asyncHandler(async (req: TracedRequest, res: Response) => {
     const bboxSchema = z
       .object({
         south: z.coerce.number().min(-90).max(90),
@@ -1332,12 +1383,24 @@ async function startServer() {
     );
     res.setHeader('Cache-Control', 'public, max-age=120');
     return res.json(result);
+  }));
+
+  // Explicit JSON 404 for unmatched API paths so static SPA catch-all never masks missing API routes
+  app.use('/api', (req: TracedRequest, res: Response) => {
+    return sendError(res, 404, 'NOT_FOUND', 'API endpoint not found.', req.traceId);
   });
 
-  // Centralized error handler (never leaks stack traces or sensitive data)
+  // Centralized error handler (preserves body-parser 400/413 semantics without leaking internals)
   app.use((err: unknown, req: TracedRequest, res: Response, _next: NextFunction) => {
     if (err instanceof StoreError) {
       return sendError(res, err.statusCode, err.code, err.message, req.traceId, err.details);
+    }
+    const bodyErr = err as { type?: string; status?: number; statusCode?: number };
+    if (bodyErr?.type === 'entity.parse.failed' || (err instanceof SyntaxError && bodyErr?.status === 400)) {
+      return sendError(res, 400, 'INVALID_JSON', 'Malformed JSON request body.', req.traceId);
+    }
+    if (bodyErr?.type === 'entity.too.large' || bodyErr?.status === 413 || bodyErr?.statusCode === 413) {
+      return sendError(res, 413, 'PAYLOAD_TOO_LARGE', 'Request payload exceeds size limit.', req.traceId);
     }
     return sendError(
       res,
@@ -1366,13 +1429,36 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.use(
+      express.static(distDir, {
+        setHeaders(res, filePath) {
+          const base = path.basename(filePath);
+          if (
+            base === 'index.html' ||
+            base === 'sw.js' ||
+            base === 'registerSW.js' ||
+            base === 'manifest.webmanifest'
+          ) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        },
+      }),
+    );
+    app.get('*', (req, res) => {
+      // Never serve index.html for missing hashed bundles or static files (prevents text/html ESM MIME errors)
+      if (req.path.startsWith('/assets/') || /\.(?:js|mjs|css|map|png|svg|ico|webp|woff2?)$/i.test(req.path)) {
+        res.status(404).type('text/plain').send('Asset not found');
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
   const shutdown = () => {
+    httpServer.closeIdleConnections?.();
     httpServer.close(() => {
       try {
         directory?.close();

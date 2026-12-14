@@ -128,9 +128,10 @@ export const MapLayersPanel: React.FC<MapLayersPanelProps> = ({
   return (
     <div
       role="dialog"
+      aria-modal="true"
       aria-label={t(lang, 'layersButton')}
       data-testid="map-layers-panel"
-      className="w-[336px] sm:w-[376px] max-h-[75vh] overflow-y-auto rounded-2xl bg-white dark:bg-[#282A2D] border border-[#DDE5E8] dark:border-[#3C4043] gmap-shadow-lg p-4 space-y-4 text-xs text-[#1F1F1F] dark:text-[#E8EAED]"
+      className="w-[min(376px,calc(100vw-24px))] max-h-[75vh] overflow-y-auto rounded-2xl bg-white dark:bg-[#282A2D] border border-[#DDE5E8] dark:border-[#3C4043] gmap-shadow-lg p-4 space-y-4 text-xs text-[#1F1F1F] dark:text-[#E8EAED]"
     >
       {/* Header */}
       <div className="flex items-center justify-between">
@@ -284,7 +285,7 @@ export const MapLayersPanel: React.FC<MapLayersPanelProps> = ({
         </div>
         <div className="grid grid-cols-2 gap-1.5">
           <label className="flex items-center justify-between gap-1.5 px-2 py-2 rounded-lg hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] cursor-pointer">
-            <span className="flex items-center gap-1.5 font-medium text-[11.5px] text-[#1F1F1F] dark:text-[#E8EAED] whitespace-nowrap">
+            <span className="flex items-center gap-1.5 font-medium text-[11.5px] leading-tight text-[#1F1F1F] dark:text-[#E8EAED] min-w-0">
               <Shield className="w-3.5 h-3.5 text-[#007B83] shrink-0" aria-hidden="true" />
               <span>{t(lang, 'layerPolice')}</span>
             </span>
@@ -296,7 +297,7 @@ export const MapLayersPanel: React.FC<MapLayersPanelProps> = ({
             />
           </label>
           <label className="flex items-center justify-between gap-1.5 px-2 py-2 rounded-lg hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] cursor-pointer">
-            <span className="flex items-center gap-1.5 font-medium text-[11.5px] text-[#1F1F1F] dark:text-[#E8EAED] whitespace-nowrap">
+            <span className="flex items-center gap-1.5 font-medium text-[11.5px] leading-tight text-[#1F1F1F] dark:text-[#E8EAED] min-w-0">
               <Stethoscope className="w-3.5 h-3.5 text-[#D93025] shrink-0" aria-hidden="true" />
               <span>{t(lang, 'layerHospitals')}</span>
             </span>
@@ -308,7 +309,7 @@ export const MapLayersPanel: React.FC<MapLayersPanelProps> = ({
             />
           </label>
           <label className="flex items-center justify-between gap-1.5 px-2 py-2 rounded-lg hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] cursor-pointer">
-            <span className="flex items-center gap-1.5 font-medium text-[11.5px] text-[#1F1F1F] dark:text-[#E8EAED] whitespace-nowrap">
+            <span className="flex items-center gap-1.5 font-medium text-[11.5px] leading-tight text-[#1F1F1F] dark:text-[#E8EAED] min-w-0">
               <Pill className="w-3.5 h-3.5 text-[#146C2E] shrink-0" aria-hidden="true" />
               <span>{t(lang, 'layerPharmacies')}</span>
             </span>
@@ -320,7 +321,7 @@ export const MapLayersPanel: React.FC<MapLayersPanelProps> = ({
             />
           </label>
           <label className="flex items-center justify-between gap-1.5 px-2 py-2 rounded-lg hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] cursor-pointer">
-            <span className="flex items-center gap-1.5 font-medium text-[11.5px] text-[#1F1F1F] dark:text-[#E8EAED] whitespace-nowrap">
+            <span className="flex items-center gap-1.5 font-medium text-[11.5px] leading-tight text-[#1F1F1F] dark:text-[#E8EAED] min-w-0">
               <AlertTriangle className="w-3.5 h-3.5 text-[#E8710A] shrink-0" aria-hidden="true" />
               <span>{t(lang, 'layerReports')}</span>
             </span>

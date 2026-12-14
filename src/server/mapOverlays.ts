@@ -367,6 +367,7 @@ const BUILDING_CACHE_TTL_MS = 10 * 60 * 1000;
 // In-memory cache for OSRM-snapped arterial traffic geometries
 const snappedTrafficGeometries = new Map<string, LatLng[]>();
 let trafficSnapInFlight: Promise<void> | null = null;
+let lastTrafficSnapAttemptAt = 0;
 
 async function ensureTrafficGeometriesSnapped(): Promise<void> {
   if (snappedTrafficGeometries.size >= RAW_TRAFFIC_CORRIDORS.length) return;
@@ -374,6 +375,8 @@ async function ensureTrafficGeometriesSnapped(): Promise<void> {
     await trafficSnapInFlight;
     return;
   }
+  if (Date.now() - lastTrafficSnapAttemptAt < 60_000) return;
+  lastTrafficSnapAttemptAt = Date.now();
   trafficSnapInFlight = Promise.all(
     RAW_TRAFFIC_CORRIDORS.map(async (corridor) => {
       if (snappedTrafficGeometries.has(corridor.id)) return;
@@ -381,14 +384,13 @@ async function ensureTrafficGeometriesSnapped(): Promise<void> {
       const mid = corridor.waypoints[Math.floor(corridor.waypoints.length / 2)];
       const end = corridor.waypoints[corridor.waypoints.length - 1];
       const coordStr = `${start.lng},${start.lat};${mid.lng},${mid.lat};${end.lng},${end.lat}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1600);
       try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 1600);
         const res = await fetch(
           `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`,
           { signal: controller.signal },
         );
-        clearTimeout(timer);
         if (res.ok) {
           const data = (await res.json()) as {
             routes?: Array<{ geometry?: { coordinates?: Array<[number, number]> } }>;
@@ -403,6 +405,8 @@ async function ensureTrafficGeometriesSnapped(): Promise<void> {
         }
       } catch {
         // Keep dense road waypoints as fallback
+      } finally {
+        clearTimeout(timer);
       }
     }),
   )
@@ -437,8 +441,14 @@ export async function getTrafficOverlays(activeIncidentAreas: string[] = []): Pr
   const normalizedAreas = activeIncidentAreas.map((a) => a.toLowerCase());
 
   const corridors: TrafficCorridorOverlay[] = RAW_TRAFFIC_CORRIDORS.map((corridor) => {
-    const hasIncident = normalizedAreas.some((area) =>
-      corridor.name.toLowerCase().includes(area) || area.includes(corridor.id.split('-')[0]),
+    const tokens = corridor.name
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((tok) => tok.length >= 4 && tok !== 'road' && tok !== 'salai' && tok !== 'high');
+    const hasIncident = normalizedAreas.some(
+      (area) =>
+        area.includes(corridor.id.toLowerCase()) ||
+        tokens.some((tok) => area.includes(tok)),
     );
     const status = computeTrafficCondition(corridor.corridorClass, istHour, hasIncident);
     return {
@@ -494,9 +504,9 @@ export async function fetchBuildings3DInBbox(
 
   const overpassQuery = `[out:json][timeout:3];(way["building"](${south.toFixed(5)},${west.toFixed(5)},${north.toFixed(5)},${east.toFixed(5)}););out body geom 140;`;
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1400);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1400);
     const res = await fetch('https://overpass-api.de/api/interpreter', {
       method: 'POST',
       headers: {
@@ -506,7 +516,6 @@ export async function fetchBuildings3DInBbox(
       body: `data=${encodeURIComponent(overpassQuery)}`,
       signal: controller.signal,
     });
-    clearTimeout(timer);
 
     if (res.ok) {
       const json = (await res.json()) as {
@@ -558,6 +567,8 @@ export async function fetchBuildings3DInBbox(
     }
   } catch {
     // Graceful fallback to curated Chennai footprints when Overpass is unavailable
+  } finally {
+    clearTimeout(timer);
   }
 
   return {

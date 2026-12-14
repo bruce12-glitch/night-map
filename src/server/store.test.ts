@@ -262,3 +262,75 @@ test('Responder dispatch does not fabricate en_route status without confirmation
 
   assert.equal(out.body.dispatch.status, 'acknowledged');
 });
+
+test('Re-reviewing reviewed reports fails 409, SOS dispatches stay acknowledged, and community safe-havens start unverified', async () => {
+  const store = new PilotStore(null);
+  const queue = store.getModeratorQueue();
+  const pending = queue.pendingReports[0];
+  const initialVersion = pending.version;
+
+  await store.reviewReport({
+    idempotencyKey: crypto.randomUUID(),
+    reportId: pending.reportId,
+    expectedVersion: initialVersion,
+    action: 'dismiss',
+    reason: 'Duplicate entry',
+    actorId: 'mod-chennai-01',
+    actorRole: 'moderator',
+    ipAddress: '****0001',
+    traceId: 't-rev-1',
+  });
+
+  await assert.rejects(
+    () =>
+      store.reviewReport({
+        idempotencyKey: crypto.randomUUID(),
+        reportId: pending.reportId,
+        expectedVersion: initialVersion + 1,
+        action: 'publish_notice',
+        reason: 'Attempt to re-open reviewed report',
+        noticeSummary: 'Should fail cleanly',
+        actorId: 'mod-chennai-01',
+        actorRole: 'moderator',
+        ipAddress: '****0001',
+        traceId: 't-rev-2',
+      }),
+    (err: unknown) => err instanceof StoreError && err.statusCode === 409 && err.code === 'REPORT_ALREADY_REVIEWED',
+  );
+
+  // Community enrollment must never hijack active SOS auto-dispatch ahead of verified responders
+  const enrolled = await store.enrollMarketplaceResponder({
+    idempotencyKey: crypto.randomUUID(),
+    actorId: 'guest-traveler',
+    actorRole: 'anonymous',
+    tier: 'shopkeeper_guard',
+    zoneId: 'zone-potheri',
+    zoneName: 'Potheri',
+    name: 'Community Tea Stall',
+    roleTitle: '24/7 Watch',
+    openHours: '24/7',
+    phoneDisplay: '044-27451234',
+    capabilities: ['Well-lit shopfront'],
+    position: { lat: 12.823, lng: 80.044 },
+    ipAddress: '****0001',
+    traceId: 't-enroll-1',
+  });
+  assert.equal(enrolled.body.responder.availableNow, false);
+
+  const sos = await store.triggerSosEvent({
+    idempotencyKey: crypto.randomUUID(),
+    actorId: 'stu-potheri-01',
+    actorRole: 'student',
+    tripId: null,
+    triggerType: 'manual_sos',
+    position: { lat: 12.823, lng: 80.044 },
+    zoneId: 'zone-potheri',
+    detail: 'Need escort near Potheri gate',
+    ipAddress: '****0001',
+    traceId: 't-sos-1',
+  });
+  assert.ok(!sos.body.notifiedResponders.some((r) => r.responderId === enrolled.body.responder.responderId));
+  const dispatches = store.getMarketplaceSnapshot().dispatches;
+  assert.ok(dispatches.length > 0);
+  assert.equal(dispatches[0].status, 'acknowledged');
+});

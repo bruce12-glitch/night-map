@@ -242,10 +242,16 @@ function classifyLighting(
       summary: `${formatDistanceHuman(documentedLitStr)} along documented lit streets`,
     };
   }
-  if (knownRatio.gte(new Decimal('0.35'))) {
+  if (litRatio.gte(new Decimal('0.30')) || (knownRatio.gte(new Decimal('0.50')) && litRatio.gt(0))) {
     return {
       status: 'partially_documented',
       summary: `${formatDistanceHuman(documentedLitStr)} documented lit; remaining stretches unverified`,
+    };
+  }
+  if (unlit.gt(0) && unlit.div(total).gte(new Decimal('0.50'))) {
+    return {
+      status: 'limited_data',
+      summary: `${formatDistanceHuman(unlitStr)} marked unlit on OpenStreetMap along stretches of this corridor`,
     };
   }
   return {
@@ -357,7 +363,7 @@ function buildRecommendation(
     assessRouteAccessibility(
       candidate.steps,
       candidate.stepFreeFriendly ? 1 : 0,
-      candidate.stepFreeFriendly ? 0 : 1,
+      0,
       candidate.provenance.reliability === 'estimated',
     );
 
@@ -500,15 +506,26 @@ export function classifyCommuterRoutes(
   );
 
   // Choose better-lit candidate by highest documented lit ratio, tie-breaking by documented lit metres then time
+  const litRatioOf = (c: CommuterRouteCandidate) =>
+    new Decimal(c.documentedLitMetres).div(Decimal.max(new Decimal(c.distanceMetres), 1));
+
   const byLit = [...candidates].sort((a, b) => {
-    const ratioA = new Decimal(a.documentedLitMetres).div(Decimal.max(new Decimal(a.distanceMetres), 1));
-    const ratioB = new Decimal(b.documentedLitMetres).div(Decimal.max(new Decimal(b.distanceMetres), 1));
+    const ratioA = litRatioOf(a);
+    const ratioB = litRatioOf(b);
     if (!ratioA.eq(ratioB)) return ratioB.comparedTo(ratioA);
     const litDiff = new Decimal(b.documentedLitMetres).comparedTo(new Decimal(a.documentedLitMetres));
     if (litDiff !== 0) return litDiff;
     return a.durationSeconds - b.durationSeconds;
   });
-  const betterLit = byLit.find((c) => c.id !== fastest.id) ?? byLit[0];
+  const topLit = byLit[0];
+  const nonFastestLit = byLit.find((c) => c.id !== fastest.id);
+  // Only promote an alternative non-fastest route when it genuinely has strong lighting relative to topLit
+  const betterLit =
+    nonFastestLit &&
+    new Decimal(nonFastestLit.documentedLitMetres).gt(0) &&
+    litRatioOf(nonFastestLit).gte(litRatioOf(topLit).times('0.9'))
+      ? nonFastestLit
+      : topLit;
 
   // Choose balanced candidate using transparent multi-factor rank (internal ordering only, never exposed as a % score)
   const rankBalanced = (c: CommuterRouteCandidate): Decimal => {
@@ -540,11 +557,15 @@ export function classifyCommuterRoutes(
   };
 
   const byBalanced = [...candidates].sort((a, b) => rankBalanced(b).comparedTo(rankBalanced(a)));
+  const altBalanced =
+    byBalanced.find((c) => c.id !== fastest.id && c.id !== betterLit.id) ??
+    byBalanced.find((c) => c.id !== fastest.id) ??
+    byBalanced[0];
   const balanced = preferStepFree
     ? byBalanced[0]
-    : byBalanced.find((c) => c.id !== fastest.id && c.id !== betterLit.id) ??
-      byBalanced.find((c) => c.id !== fastest.id) ??
-      byBalanced[0];
+    : rankBalanced(byBalanced[0]).minus(rankBalanced(altBalanced)).gt('0.6')
+      ? byBalanced[0]
+      : altBalanced;
 
   return [
     buildRecommendation('balanced', balanced, fastestMinutes, preferStepFree),

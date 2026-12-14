@@ -154,9 +154,11 @@ for (const key of metaKeys) {
 }
 
 for (const row of places) {
-  const lat = Number(row.lat);
-  const lng = Number(row.lng);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+  const rawLat = typeof row.lat === 'string' ? row.lat.trim() : '';
+  const rawLng = typeof row.lng === 'string' ? row.lng.trim() : '';
+  const lat = rawLat ? Number(rawLat) : NaN;
+  const lng = rawLng ? Number(rawLng) : NaN;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
     throw new Error(`Invalid coordinates on place ${row.id}: ${row.lat}, ${row.lng}`);
   }
   const parentId = row.parent_id && row.parent_id.trim() !== '' ? row.parent_id.trim() : null;
@@ -175,8 +177,9 @@ for (const row of places) {
 }
 
 for (const row of pilot) {
-  const dist = Number(row.straight_line_m);
-  if (!Number.isFinite(dist)) {
+  const rawDist = typeof row.straight_line_m === 'string' ? row.straight_line_m.trim() : '';
+  const dist = rawDist ? Number(rawDist) : NaN;
+  if (!Number.isFinite(dist) || dist < 0) {
     throw new Error(`Invalid straight_line_m for ${row.area} / ${row.id}`);
   }
   insertPilot.run(row.area, row.id, dist);

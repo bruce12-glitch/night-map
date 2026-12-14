@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Accessibility,
   ArrowLeft,
@@ -23,6 +23,7 @@ import type { LatLng } from '../domain/types';
 import { t, type Lang } from '../i18n/translations';
 import { copyTextWithFallback } from '../lib/clipboard';
 import type { UnifiedPlaceResult } from '../lib/commuterApi';
+import { formatUserFacingError } from '../lib/firebase';
 import type { SavedPlaceCategory, SavedPlaceDoc } from '../lib/firestoreService';
 
 interface PlaceDetailsCardProps {
@@ -72,11 +73,25 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
   onSavePlace,
   onRemoveSavedPlace,
 }) => {
-  const [shareStatus, setShareStatus] = useState<'idle' | 'copied'>('idle');
+  const [shareStatus, setShareStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [sharedUrl, setSharedUrl] = useState<string | null>(null);
   const [addrCopied, setAddrCopied] = useState(false);
   const [savePickerOpen, setSavePickerOpen] = useState(false);
   const [saveBusy, setSaveBusy] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const timersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const timer of timersRef.current) window.clearTimeout(timer);
+      timersRef.current = [];
+    };
+  }, []);
+
+  const scheduleTimeout = (fn: () => void, ms: number) => {
+    const id = window.setTimeout(fn, ms);
+    timersRef.current.push(id);
+  };
 
   const distMetres = place.distanceMetres
     ? Number(place.distanceMetres)
@@ -110,27 +125,28 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
           url: shareUrl,
         });
         setShareStatus('copied');
-        window.setTimeout(() => setShareStatus('idle'), 3000);
+        scheduleTimeout(() => setShareStatus('idle'), 3000);
         return;
-      } catch {
-        // Fall back to clipboard copy
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
       }
     }
 
-    await copyTextWithFallback(shareUrl);
-    setShareStatus('copied');
-    window.setTimeout(() => setShareStatus('idle'), 3000);
+    const copied = await copyTextWithFallback(shareUrl);
+    setShareStatus(copied ? 'copied' : 'error');
+    scheduleTimeout(() => setShareStatus('idle'), 3000);
   };
 
   const handleCopyAddress = async () => {
     const ok = await copyTextWithFallback(`${place.name}, ${displayAddress}`);
     if (ok) {
       setAddrCopied(true);
-      window.setTimeout(() => setAddrCopied(false), 2000);
+      scheduleTimeout(() => setAddrCopied(false), 2000);
     }
   };
 
   const handleQuickSaveCategory = async (category: SavedPlaceCategory) => {
+    setSaveError(null);
     setSaveBusy(true);
     try {
       await onSavePlace({
@@ -141,16 +157,21 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
         lng: place.lng,
       });
       setSavePickerOpen(false);
+    } catch (err) {
+      setSaveError(formatUserFacingError(err, 'Unable to save this place right now.'));
     } finally {
       setSaveBusy(false);
     }
   };
 
   const handleToggleSaveClick = async () => {
+    setSaveError(null);
     if (savedMatch) {
       setSaveBusy(true);
       try {
         await onRemoveSavedPlace(savedMatch.id);
+      } catch (err) {
+        setSaveError(formatUserFacingError(err, 'Unable to remove this saved place.'));
       } finally {
         setSaveBusy(false);
       }
@@ -343,6 +364,12 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
             </div>
           </div>
 
+          {saveError && (
+            <div className="rounded-xl bg-[#FCE8E6] dark:bg-[#D93025]/20 px-3 py-2 text-xs text-[#C5221F] dark:text-[#F28B82]">
+              {saveError}
+            </div>
+          )}
+
           {shareStatus === 'copied' && (
             <div
               role="status"
@@ -354,6 +381,12 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
                   {sharedUrl}
                 </div>
               )}
+            </div>
+          )}
+
+          {shareStatus === 'error' && (
+            <div className="rounded-2xl bg-[#FCE8E6] dark:bg-[#D93025]/20 px-3.5 py-2 text-xs text-[#C5221F] dark:text-[#F28B82]">
+              Unable to copy share link to clipboard on this browser.
             </div>
           )}
         </div>

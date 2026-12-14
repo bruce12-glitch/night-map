@@ -23,6 +23,22 @@ window.addEventListener(
   true,
 );
 
+// Recover automatically once when a new deploy replaces hashed lazy chunks
+window.addEventListener('vite:preloadError', (event) => {
+  try {
+    const key = 'nightwalk_chunk_reload_at';
+    const last = Number(sessionStorage.getItem(key) ?? '0');
+    if (Number.isFinite(last) && Date.now() - last < 15_000) {
+      return;
+    }
+    sessionStorage.setItem(key, String(Date.now()));
+    event.preventDefault();
+    window.location.reload();
+  } catch {
+    // Allow ErrorBoundary to render if storage or reload fails
+  }
+});
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>

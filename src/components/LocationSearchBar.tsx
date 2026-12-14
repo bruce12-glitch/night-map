@@ -5,6 +5,7 @@ import {
   BedDouble,
   Bookmark,
   Building2,
+  Check,
   Home,
   Info,
   LocateFixed,
@@ -104,9 +105,12 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
   const [activeField, setActiveField] = useState<'origin' | 'destination' | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<SearchCategoryFilter>('all');
   const [queryText, setQueryText] = useState('');
+  const [queryDirty, setQueryDirty] = useState(false);
   const [results, setResults] = useState<UnifiedPlaceResult[]>([]);
   const [loading, setLoading] = useState(false);
+  const [savedHomeId, setSavedHomeId] = useState<string | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const destInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
@@ -135,8 +139,9 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
+        const searchTerm = queryDirty ? queryText.trim() : '';
         const effectiveQuery =
-          queryText.trim() ||
+          searchTerm ||
           (categoryFilter === 'police'
             ? 'police'
             : categoryFilter === 'hospital'
@@ -150,11 +155,11 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
                     : categoryFilter === 'food'
                       ? 'food'
                       : categoryFilter === 'transit'
-                        ? 'metro'
+                        ? 'bus'
                         : '');
         const fetched = await commuterApi.searchLocations(effectiveQuery);
         if (!cancelled) {
-          const ql = queryText.trim().toLowerCase();
+          const ql = searchTerm.toLowerCase();
           const savedMatches: UnifiedPlaceResult[] = savedPlaces
             .filter(
               (sp) =>
@@ -193,7 +198,7 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [queryText, activeField, savedPlaces, categoryFilter]);
+  }, [queryText, queryDirty, activeField, savedPlaces, categoryFilter]);
 
   const handleSelectPlace = (place: UnifiedPlaceResult) => {
     const chosen: SelectedLocation = {
@@ -208,6 +213,7 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
     }
     setActiveField(null);
     setQueryText('');
+    setQueryDirty(false);
     setExpanded(false);
   };
 
@@ -270,6 +276,11 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
                 setExpanded(true);
                 setActiveField('destination');
                 setQueryText(destination.label);
+                setQueryDirty(false);
+                requestAnimationFrame(() => {
+                  destInputRef.current?.focus();
+                  destInputRef.current?.select();
+                });
               }}
               className="flex-1 min-w-0 px-2 py-1 text-left"
               aria-label={t(lang, 'searchPlaceholder')}
@@ -328,10 +339,14 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
                     onFocus={(e) => {
                       setActiveField('origin');
                       setQueryText(origin.label);
+                      setQueryDirty(false);
                       const el = e.currentTarget;
                       requestAnimationFrame(() => el.select());
                     }}
-                    onChange={(e) => setQueryText(e.target.value)}
+                    onChange={(e) => {
+                      setQueryText(e.target.value);
+                      setQueryDirty(true);
+                    }}
                     className={`w-full h-10 pl-3 ${
                       activeField === 'origin' && queryText ? 'pr-16' : 'pr-9'
                     } rounded-lg border border-[#DDE5E8] dark:border-[#5F6368] bg-white dark:bg-[#1F2022] text-sm text-[#1F1F1F] dark:text-[#E8EAED] focus:outline-none focus:border-[#007B83]`}
@@ -340,7 +355,10 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
                     {activeField === 'origin' && queryText && (
                       <button
                         type="button"
-                        onClick={() => setQueryText('')}
+                        onClick={() => {
+                          setQueryText('');
+                          setQueryDirty(true);
+                        }}
                         aria-label={t(lang, 'clearInput')}
                         className="h-7 w-7 rounded-full hover:bg-[#F2F5F7] dark:hover:bg-[#3C4043] flex items-center justify-center text-[#5E6368] dark:text-[#9AA0A6]"
                       >
@@ -349,7 +367,13 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
                     )}
                     <button
                       type="button"
-                      onClick={onUseCurrentLocation}
+                      onClick={() => {
+                        setActiveField(null);
+                        setQueryText('');
+                        setQueryDirty(false);
+                        setExpanded(false);
+                        onUseCurrentLocation();
+                      }}
                       disabled={gpsBusy}
                       aria-label={t(lang, 'useMyLocation')}
                       className="h-7 w-7 rounded-full flex items-center justify-center text-[#007B83] dark:text-[#56C8D0]"
@@ -361,6 +385,7 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
 
                 <div className="relative">
                   <input
+                    ref={destInputRef}
                     type="text"
                     aria-label={t(lang, 'searchPlaceholder')}
                     placeholder={t(lang, 'searchPlaceholder')}
@@ -368,10 +393,14 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
                     onFocus={(e) => {
                       setActiveField('destination');
                       setQueryText(destination.label);
+                      setQueryDirty(false);
                       const el = e.currentTarget;
                       requestAnimationFrame(() => el.select());
                     }}
-                    onChange={(e) => setQueryText(e.target.value)}
+                    onChange={(e) => {
+                      setQueryText(e.target.value);
+                      setQueryDirty(true);
+                    }}
                     className={`w-full h-10 pl-3 ${
                       activeField === 'destination' && queryText ? 'pr-9' : 'pr-3'
                     } rounded-lg border border-[#DDE5E8] dark:border-[#5F6368] bg-white dark:bg-[#1F2022] text-sm text-[#1F1F1F] dark:text-[#E8EAED] focus:outline-none focus:border-[#007B83]`}
@@ -379,7 +408,10 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
                   {activeField === 'destination' && queryText && (
                     <button
                       type="button"
-                      onClick={() => setQueryText('')}
+                      onClick={() => {
+                        setQueryText('');
+                        setQueryDirty(true);
+                      }}
                       aria-label={t(lang, 'clearInput')}
                       className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 w-7 rounded-full hover:bg-[#F2F5F7] dark:hover:bg-[#3C4043] flex items-center justify-center text-[#5E6368] dark:text-[#9AA0A6]"
                     >
@@ -391,7 +423,12 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
 
               <button
                 type="button"
-                onClick={onSwap}
+                onClick={() => {
+                  setActiveField(null);
+                  setQueryText('');
+                  setQueryDirty(false);
+                  onSwap();
+                }}
                 aria-label={t(lang, 'swapEnds')}
                 className="h-9 w-9 rounded-full hover:bg-[#F2F5F7] dark:hover:bg-[#3C4043] flex items-center justify-center text-[#5E6368] dark:text-[#BDC1C6] shrink-0"
               >
@@ -462,6 +499,7 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
                       onClick={() => {
                         setActiveField(null);
                         setQueryText('');
+                        setQueryDirty(false);
                         setExpanded(false);
                         onInspectPlace(place);
                       }}
@@ -473,18 +511,30 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
                   )}
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
                       onQuickSaveHome({
                         label: 'Home',
                         address: `${place.name}${place.subtitle ? `, ${place.subtitle}` : ''}`,
                         lat: place.lat,
                         lng: place.lng,
-                      })
-                    }
+                      });
+                      setSavedHomeId(place.id);
+                      window.setTimeout(() => {
+                        setSavedHomeId(null);
+                        setActiveField(null);
+                        setQueryText('');
+                        setQueryDirty(false);
+                        setExpanded(false);
+                      }, 700);
+                    }}
                     aria-label={`Set ${place.name} as Home`}
                     className="h-8 w-8 rounded-full hover:bg-[#D3F0F4] text-[#5E6368] hover:text-[#004F54] flex items-center justify-center shrink-0"
                   >
-                    <Home className="w-3.5 h-3.5" />
+                    {savedHomeId === place.id ? (
+                      <Check className="w-3.5 h-3.5 text-[#007B83] dark:text-[#56C8D0]" />
+                    ) : (
+                      <Home className="w-3.5 h-3.5" />
+                    )}
                   </button>
                 </div>
               );

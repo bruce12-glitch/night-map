@@ -20,7 +20,9 @@ import {
 } from '../domain/commuterRouting';
 import { buildProviderHandoff } from '../domain/providers';
 import type { LatLng } from '../domain/types';
+import { copyTextWithFallback } from '../lib/clipboard';
 import { commuterApi } from '../lib/commuterApi';
+import { formatUserFacingError } from '../lib/firebase';
 import {
   startCloudJourney,
   submitAreaRating,
@@ -82,17 +84,30 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
   const [ratingCrowd, setRatingCrowd] = useState<'active' | 'moderate' | 'quiet'>('moderate');
   const [ratingNote, setRatingNote] = useState('');
   const [ratingSaved, setRatingSaved] = useState(false);
+  const [ratingBusy, setRatingBusy] = useState(false);
+  const [ratingError, setRatingError] = useState<string | null>(null);
 
   const watchIdRef = useRef<number | null>(null);
   const lastMovePosRef = useRef<LatLng | null>(null);
   const lastMoveAtRef = useRef<number>(Date.now());
   const lastCloudSyncRef = useRef<number>(0);
+  const trackingSessionRef = useRef(0);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      trackingSessionRef.current += 1;
+    };
+  }, []);
 
   // Validated Ride Pickup State
   const [pickupCheck, setPickupCheck] = useState<PickupValidationResult | null>(null);
   const [selectedPickup, setSelectedPickup] = useState<ValidatedPickupCandidate | null>(null);
   const [confirmedDistant, setConfirmedDistant] = useState(false);
   const [pickupLoading, setPickupLoading] = useState(false);
+  const [pickupError, setPickupError] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
   useEffect(() => {
@@ -105,7 +120,9 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
       setJourneyHistory([]);
       return;
     }
-    return subscribeMyJourneys(user.uid, setJourneyHistory);
+    return subscribeMyJourneys(user.uid, setJourneyHistory, () => {
+      // Errors on live feed listener do not break local tracking
+    });
   }, [user?.uid]);
 
   // Validate pickup bay nearest to actual start/GPS coordinate whenever origin changes
@@ -114,6 +131,7 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
     const refOrigin = userGps ?? origin.position;
     const refLabel = userGps ? 'Your current GPS location' : origin.label;
     setPickupLoading(true);
+    setPickupError(null);
     setConfirmedDistant(false);
     commuterApi
       .validateRidePickup(refOrigin, refLabel)
@@ -123,7 +141,11 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
           setSelectedPickup(res.recommendedPickup);
         }
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (!cancelled) {
+          setPickupError(formatUserFacingError(err, 'Unable to validate nearby ride pickups right now.'));
+        }
+      })
       .finally(() => {
         if (!cancelled) setPickupLoading(false);
       });
@@ -151,15 +173,26 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
     };
   }, []);
 
+  const clearActiveWatch = () => {
+    if (watchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+  };
+
   const startLiveTracking = async () => {
     setGpsError(null);
     setShowPostTripRating(false);
     setRatingSaved(false);
+    setRatingError(null);
 
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setGpsError('Your browser does not support GPS geolocation.');
       return;
     }
+
+    clearActiveWatch();
+    const sessionToken = ++trackingSessionRef.current;
 
     const startCoord = userGps ?? origin.position;
     setLivePos(startCoord);
@@ -180,6 +213,10 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
           destinationLat: destination.position.lat,
           destinationLng: destination.position.lng,
         });
+        if (!isMountedRef.current || trackingSessionRef.current !== sessionToken) {
+          void updateCloudJourneyPosition(created.id, startCoord.lat, startCoord.lng, 'completed').catch(() => {});
+          return;
+        }
         cloudId = created.id;
         setActiveJourneyId(created.id);
         setShareCode(created.shareCode);
@@ -190,8 +227,13 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
       setShareCode(`NW-${Date.now().toString(36).toUpperCase().slice(-6)}`);
     }
 
+    if (!isMountedRef.current || trackingSessionRef.current !== sessionToken) {
+      return;
+    }
+
     watchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
+        if (!isMountedRef.current || trackingSessionRef.current !== sessionToken) return;
         const next: LatLng = { lat: pos.coords.latitude, lng: pos.coords.longitude };
         setLivePos(next);
         onUpdateUserGps(next);
@@ -214,6 +256,7 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
         }
       },
       (err) => {
+        if (!isMountedRef.current || trackingSessionRef.current !== sessionToken) return;
         setGpsError(
           err.code === 1
             ? 'Location permission denied. Enable browser location access to track your walk.'
@@ -225,10 +268,8 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
   };
 
   const stopArrivedSafe = async () => {
-    if (watchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
-      watchIdRef.current = null;
-    }
+    trackingSessionRef.current += 1;
+    clearActiveWatch();
     setIsTracking(false);
     const finalPos = livePos ?? destination.position;
     if (activeJourneyId && user?.emailVerified) {
@@ -250,33 +291,42 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
       try {
         await navigator.share({ title: 'Nightmaps Live Walk', text, url: mapUrl });
         return;
-      } catch {
-        // Fallback to copy
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
       }
     }
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyTextWithFallback(text);
+    if (ok) {
       setShareCopied(true);
       setTimeout(() => setShareCopied(false), 2500);
-    } catch {
-      // Ignore
     }
   };
 
   const handleSubmitAreaRating = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user?.emailVerified) return;
-    await submitAreaRating({
-      areaName: destination.label,
-      lightingQuality: ratingLighting,
-      footpathQuality: ratingFootpath,
-      crowdPresence: ratingCrowd,
-      note: ratingNote,
-      lat: destination.position.lat,
-      lng: destination.position.lng,
-    });
-    setRatingSaved(true);
-    setRatingNote('');
+    setRatingError(null);
+    if (!user?.emailVerified) {
+      setRatingError('Sign in with a verified Google account to submit a street rating.');
+      return;
+    }
+    setRatingBusy(true);
+    try {
+      await submitAreaRating({
+        areaName: destination.label,
+        lightingQuality: ratingLighting,
+        footpathQuality: ratingFootpath,
+        crowdPresence: ratingCrowd,
+        note: ratingNote,
+        lat: destination.position.lat,
+        lng: destination.position.lng,
+      });
+      setRatingSaved(true);
+      setRatingNote('');
+    } catch (err) {
+      setRatingError(formatUserFacingError(err, 'Unable to submit area rating right now.'));
+    } finally {
+      setRatingBusy(false);
+    }
   };
 
   const progress =
@@ -328,12 +378,10 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
   );
 
   const copyText = async (label: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyTextWithFallback(text);
+    if (ok) {
       setCopiedField(label);
       setTimeout(() => setCopiedField(null), 2000);
-    } catch {
-      // Ignore
     }
   };
 
@@ -508,9 +556,9 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
                 <p className="text-[12px] text-[#007B83] dark:text-[#56C8D0]">
                   Thank you — your street condition note has been saved to help Chennai commuters.
                 </p>
-              ) : !user ? (
+              ) : !user?.emailVerified ? (
                 <p className="text-[12px] text-[#5E6368] dark:text-[#9AA0A6]">
-                  Sign in with Google on the Profile tab to submit verified post-walk street condition notes.
+                  Sign in with a verified Google account on the Profile tab to submit post-walk street condition notes.
                 </p>
               ) : (
                 <>
@@ -560,11 +608,15 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
                     placeholder="Optional note about streetlighting, open shops, or footpath status..."
                     className="w-full rounded-lg bg-[#F2F5F7] dark:bg-[#282A2D] border border-[#DDE5E8] dark:border-[#3C4043] p-2.5 text-[12px] text-[#1F1F1F] dark:text-[#E8EAED] placeholder:text-[#5E6368] focus:outline-none focus:border-[#007B83] dark:focus:border-[#56C8D0]"
                   />
+                  {ratingError && (
+                    <p className="text-[12px] text-[#D93025] dark:text-[#F28B82]">{ratingError}</p>
+                  )}
                   <button
                     type="submit"
-                    className="h-9 px-4 rounded-full bg-[#007B83] hover:bg-[#00636A] text-white font-medium text-[12px]"
+                    disabled={ratingBusy}
+                    className="h-9 px-4 rounded-full bg-[#007B83] hover:bg-[#00636A] text-white font-medium text-[12px] disabled:opacity-50"
                   >
-                    {t(lang, 'rateAreaSubmit')}
+                    {ratingBusy ? 'Saving...' : t(lang, 'rateAreaSubmit')}
                   </button>
                 </>
               )}
@@ -738,9 +790,9 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
                 </div>
               )}
 
-              {handoffError && (
+              {(handoffError || pickupError) && (
                 <div className="rounded-lg bg-[#FCE8E6] dark:bg-[#D93025]/20 p-3 text-[12px] text-[#C5221F] dark:text-[#F28B82]">
-                  {handoffError}
+                  {handoffError || pickupError}
                 </div>
               )}
 
@@ -771,7 +823,15 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
                         href={requiresGate ? undefined : olaPreview.handoffUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="h-9 rounded-full bg-[#007B83] hover:bg-[#00636A] text-white font-medium text-[12px] px-3 flex items-center justify-center gap-1.5"
+                        aria-disabled={requiresGate}
+                        onClick={(e) => {
+                          if (requiresGate) e.preventDefault();
+                        }}
+                        className={`h-9 rounded-full font-medium text-[12px] px-3 flex items-center justify-center gap-1.5 transition-colors ${
+                          requiresGate
+                            ? 'bg-[#F2F5F7] dark:bg-[#282A2D] text-[#5E6368] cursor-not-allowed'
+                            : 'bg-[#007B83] hover:bg-[#00636A] text-white'
+                        }`}
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                         {t(lang, 'openOla')}

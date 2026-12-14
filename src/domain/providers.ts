@@ -55,6 +55,9 @@ export function validateApprovedHttpsUrl(rawUrl: string): string {
   if (!ALLOWED_PROVIDER_HOSTS.has(parsed.hostname)) {
     throw new Error(`Provider host "${parsed.hostname}" is not on the approved allowlist.`);
   }
+  if (parsed.port !== '' || parsed.username !== '' || parsed.password !== '') {
+    throw new Error('Provider URLs cannot specify custom ports or credentials.');
+  }
   return parsed.toString();
 }
 
@@ -85,8 +88,8 @@ export function buildProviderHandoff(
     throw new Error('Pickup and destination coordinates cannot be identical.');
   }
 
-  const pickupAddress = sanitizeLine(pickup.addressLine1 || pickup.label);
-  const dropoffAddress = sanitizeLine(dropoff.addressLine1 || dropoff.label);
+  const pickupAddress = sanitizeLine(pickup.addressLine1) || sanitizeLine(pickup.label);
+  const dropoffAddress = sanitizeLine(dropoff.addressLine1) || sanitizeLine(dropoff.label);
   const pickupCopyText = `${pickupAddress} (${pickup.position.lat.toFixed(5)}, ${pickup.position.lng.toFixed(5)})`;
   const dropoffCopyText = `${dropoffAddress} (${dropoff.position.lat.toFixed(5)}, ${dropoff.position.lng.toFixed(5)})`;
 

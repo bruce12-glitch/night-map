@@ -49,12 +49,21 @@ export const DEMO_PERSONAS: DemoPersona[] = [
   },
 ];
 
-// Ephemeral fallback key if env var is unset — never hardcoded, never written to disk
+// Ephemeral fallback key only in non-production environments — never written to disk
 const EPHEMERAL_FALLBACK_KEY = crypto.randomBytes(32).toString('hex');
 
-function getSigningSecret(): string {
+function getConfiguredSigningSecret(): string | null {
   const configured = process.env.NIGHTWALK_SESSION_SECRET?.trim();
-  return configured && configured.length >= 16 ? configured : EPHEMERAL_FALLBACK_KEY;
+  return configured && configured.length >= 16 ? configured : null;
+}
+
+function getSigningSecret(): string {
+  const configured = getConfiguredSigningSecret();
+  if (configured) return configured;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('NIGHTWALK_SESSION_SECRET (min 16 chars) must be configured in production.');
+  }
+  return EPHEMERAL_FALLBACK_KEY;
 }
 
 function base64UrlEncode(input: string): string {
@@ -99,6 +108,9 @@ export function issueSessionToken(personaId: string): {
 
 export function verifySessionToken(authHeader: string | undefined): SessionPrincipal | null {
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  if (process.env.NODE_ENV === 'production' && !getConfiguredSigningSecret()) {
+    return null;
+  }
   const raw = authHeader.slice('Bearer '.length).trim();
   const parts = raw.split('.');
   if (parts.length !== 2) return null;

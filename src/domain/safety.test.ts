@@ -8,7 +8,7 @@ import {
   evaluateTripAnomaly,
   matchVoiceEmergencyCommand,
 } from './safety';
-import type { NewsSafetyBrief } from './types';
+import type { AreaSafetyRating, NewsSafetyBrief } from './types';
 
 describe('Multi-factor route safety scoring (Decimal.js ROUND_HALF_EVEN)', () => {
   const snapshot = buildGraphSnapshot(1, '20:15');
@@ -204,5 +204,50 @@ describe('Live SafeWalk anomaly detection & hands-free voice emergency triggers'
     const benign = matchVoiceEmergencyCommand('walking past the pharmacy now');
     assert.equal(benign.matched, false);
     assert.equal(benign.action, 'none');
+  });
+
+  it('uses continuous point-to-segment distance on long segments and scopes segment-specific ratings', () => {
+    // 2.2 km straight segment: 0.375 along the centerline must measure ~0.0 m (no false off-route alarm)
+    const longSeg = [
+      { lat: 13.0000, lng: 80.2200 },
+      { lat: 13.0200, lng: 80.2200 },
+    ];
+    const pointOnLine = { lat: 13.0075, lng: 80.2200 };
+    const distStr = computeMinDistanceToRouteMetres(pointOnLine, longSeg);
+    assert.ok(Number(distStr) < 1.0, `Expected < 1 m on centerline, got ${distStr}`);
+    const anomaly = evaluateTripAnomaly({
+      point: pointOnLine,
+      routeGeometry: longSeg,
+      stationarySeconds: 10,
+    });
+    assert.equal(anomaly.anomaly, 'none');
+
+    // Segment-specific 1-star rating on SEG-P1-AD must not degrade SEG-P1-SB in the same zone
+    const snap = buildGraphSnapshot(1, '20:15');
+    const guarded = snap.edges.find((e) => e.segmentId === 'SEG-P1-SB')!;
+    const segSpecificRating: AreaSafetyRating = {
+      ratingId: 'rat-seg-only',
+      zoneId: guarded.zoneId,
+      segmentId: 'SEG-P1-AD',
+      memberId: 'stu-test',
+      memberDisplayLabel: 'Test Student',
+      stars: 1,
+      lightingStars: 1,
+      residentialPresence: 'isolated',
+      gatheringObserved: true,
+      comment: 'Dark underpass on AD only',
+      createdAtUtc: '2026-12-13T15:00:00.000Z',
+    };
+    const breakdown = evaluateRouteSafetyBreakdown([guarded], '0.0', guarded.metres, {
+      ratings: [segSpecificRating],
+      incidentPins: [],
+      newsBriefs: [],
+      prioritizePoliceHospitals: true,
+      prioritizeResidentialGuards: true,
+      avoidLateNightGatherings: true,
+      includeNewsRiskFactor: true,
+      routePriority: 'safest_balanced',
+    });
+    assert.equal(breakdown.communityRatingCount, 0);
   });
 });

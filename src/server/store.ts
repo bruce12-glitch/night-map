@@ -176,6 +176,20 @@ export class PilotStore {
           return {
             ...defaults,
             ...parsed,
+            conditionRevision:
+              typeof parsed.conditionRevision === 'number' && Number.isFinite(parsed.conditionRevision)
+                ? parsed.conditionRevision
+                : defaults.conditionRevision,
+            handoffCount:
+              typeof parsed.handoffCount === 'number' && Number.isFinite(parsed.handoffCount)
+                ? parsed.handoffCount
+                : defaults.handoffCount,
+            idempotency:
+              parsed.idempotency &&
+              typeof parsed.idempotency === 'object' &&
+              !Array.isArray(parsed.idempotency)
+                ? parsed.idempotency
+                : {},
             ratings: Array.isArray(parsed.ratings) ? parsed.ratings : defaults.ratings,
             mishaps: Array.isArray(parsed.mishaps) ? parsed.mishaps : [],
             extraIncidentPins: Array.isArray(parsed.extraIncidentPins)
@@ -216,9 +230,28 @@ export class PilotStore {
 
   private flushStateAtomic(nextState: PersistedState): void {
     if (!this.statePath || !this.dataDir) return;
+    // Prune expired idempotency records > 24h when cache grows large to bound state.json growth
+    const keys = Object.keys(nextState.idempotency);
+    if (keys.length > 500) {
+      const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+      for (const k of keys) {
+        if (Date.parse(nextState.idempotency[k]?.createdAtUtc ?? '') < cutoffMs) {
+          delete nextState.idempotency[k];
+        }
+      }
+    }
     const tmpPath = path.join(this.dataDir, `state.${crypto.randomUUID()}.tmp`);
-    fs.writeFileSync(tmpPath, JSON.stringify(nextState, null, 2), 'utf8');
-    fs.renameSync(tmpPath, this.statePath);
+    try {
+      fs.writeFileSync(tmpPath, JSON.stringify(nextState, null, 2), 'utf8');
+      fs.renameSync(tmpPath, this.statePath);
+    } catch (err) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // Ignore cleanup failure
+      }
+      throw err;
+    }
   }
 
   private appendAudit(event: AuditEvent): void {
@@ -304,10 +337,12 @@ export class PilotStore {
   } {
     const pendingReports = this.state.reports
       .filter((r) => r.state === 'pending')
+      .map((r) => ({ ...r }))
       .sort((a, b) => Date.parse(a.createdAtUtc) - Date.parse(b.createdAtUtc));
 
     const reviewedReports = this.state.reports
       .filter((r) => r.state !== 'pending')
+      .map((r) => ({ ...r }))
       .sort((a, b) => Date.parse(b.updatedAtUtc) - Date.parse(a.updatedAtUtc));
 
     let oldestPendingAgeMinutes: number | null = null;
@@ -319,12 +354,15 @@ export class PilotStore {
     return {
       pendingReports,
       reviewedReports,
-      notices: [...this.state.notices].sort(
-        (a, b) => Date.parse(b.updatedAtUtc) - Date.parse(a.updatedAtUtc),
-      ),
+      notices: this.state.notices
+        .map((n) => ({ ...n }))
+        .sort((a, b) => Date.parse(b.updatedAtUtc) - Date.parse(a.updatedAtUtc)),
       oldestPendingAgeMinutes,
       conditionRevision: this.state.conditionRevision,
-      recentAuditEvents: [...this.auditMemory].reverse().slice(0, 30),
+      recentAuditEvents: [...this.auditMemory]
+        .reverse()
+        .slice(0, 30)
+        .map((e) => ({ ...e })),
     };
   }
 
@@ -493,6 +531,15 @@ export class PilotStore {
         );
       }
 
+      if (report.state !== 'pending') {
+        throw new StoreError(
+          409,
+          'REPORT_ALREADY_REVIEWED',
+          `Report ${report.reportId} is already ${report.state} and cannot be reviewed again.`,
+          { currentVersion: report.version, currentState: report.state },
+        );
+      }
+
       const prevSnapshot = {
         state: report.state,
         version: report.version,
@@ -531,7 +578,10 @@ export class PilotStore {
         report.linkedNoticeId = affectedNotice.noticeId;
       } else if (input.action === 'link_notice') {
         const target = this.state.notices.find(
-          (n) => n.noticeId === input.existingNoticeId && n.status === 'active',
+          (n) =>
+            n.noticeId === input.existingNoticeId &&
+            n.status === 'active' &&
+            Date.parse(n.expiresAtUtc) > nowMs,
         );
         if (!target) {
           throw new StoreError(
@@ -893,6 +943,10 @@ export class PilotStore {
         severity: input.severity,
         title: input.title,
         description: input.description,
+        position: input.position,
+        occurredAtUtc: input.occurredAtUtc,
+        activeHoursNote: input.activeHoursNote,
+        attachmentName: input.attachmentName,
       });
 
       const existing = this.state.idempotency[idemKey];
@@ -1057,6 +1111,9 @@ export class PilotStore {
         destinationLabel: input.destinationLabel,
         zoneId: input.zoneId,
         emergencyContactName: input.emergencyContactName,
+        routeGeometry: input.routeGeometry,
+        microphoneEnabled: input.microphoneEnabled,
+        voiceTriggerPhrase: input.voiceTriggerPhrase,
       });
 
       const existing = this.state.idempotency[idemKey];
@@ -1202,6 +1259,9 @@ export class PilotStore {
       if (!trip) {
         throw new StoreError(404, 'TRIP_NOT_FOUND', 'Live trip session not found.');
       }
+      if (trip.status === 'reached_safe') {
+        return { ...trip };
+      }
       const nowUtc = new Date().toISOString();
       const prevStatus = trip.status;
       trip.status = 'reached_safe';
@@ -1251,6 +1311,7 @@ export class PilotStore {
       const payloadHash = stableHash({
         tripId: input.tripId,
         triggerType: input.triggerType,
+        position: input.position,
         zoneId: input.zoneId,
         detail: input.detail,
       });
@@ -1281,9 +1342,22 @@ export class PilotStore {
         .filter((r) => r.availableNow && (r.zoneId === input.zoneId || r.tier === 'police'))
         .slice(0, 3);
 
+      let linkedTrip: LiveTripSession | undefined;
+      if (input.tripId) {
+        linkedTrip = this.state.liveTrips.find(
+          (t) => t.tripId === input.tripId && t.memberId === input.actorId,
+        );
+        if (!linkedTrip) {
+          throw new StoreError(404, 'TRIP_NOT_FOUND', 'Linked live journey session not found.');
+        }
+        if (linkedTrip.status === 'reached_safe') {
+          throw new StoreError(409, 'TRIP_ALREADY_COMPLETED', 'Completed live trip cannot be re-opened with SOS.');
+        }
+      }
+
       const sos: SosEvent = {
         sosId: `sos-${crypto.randomUUID().slice(0, 8)}`,
-        tripId: input.tripId,
+        tripId: linkedTrip ? linkedTrip.tripId : null,
         memberId: input.actorId,
         triggerType: input.triggerType,
         position: input.position,
@@ -1295,15 +1369,10 @@ export class PilotStore {
 
       this.state.sosEvents.unshift(sos);
 
-      if (input.tripId) {
-        const trip = this.state.liveTrips.find(
-          (t) => t.tripId === input.tripId && t.memberId === input.actorId,
-        );
-        if (trip) {
-          trip.status = 'sos_triggered';
-          trip.sosEventId = sos.sosId;
-          trip.anomalyReason = sos.detail;
-        }
+      if (linkedTrip) {
+        linkedTrip.status = 'sos_triggered';
+        linkedTrip.sosEventId = sos.sosId;
+        linkedTrip.anomalyReason = sos.detail;
       }
 
       // Create automatic marketplace dispatches for nearest police/transit/shopkeeper responders
@@ -1317,7 +1386,7 @@ export class PilotStore {
           zoneId: input.zoneId,
           urgency: 'urgent_sos',
           note: `Auto-SOS (${input.triggerType}): ${sos.detail}`,
-          status: 'en_route',
+          status: 'acknowledged',
           etaMinutes: resp.responseEtaMinutes,
           createdAtUtc: nowUtc,
         });
@@ -1483,6 +1552,11 @@ export class PilotStore {
         tier: input.tier,
         zoneId: input.zoneId,
         name: input.name,
+        roleTitle: input.roleTitle,
+        openHours: input.openHours,
+        phoneDisplay: input.phoneDisplay,
+        capabilities: input.capabilities,
+        position: input.position,
       });
 
       const existing = this.state.idempotency[idemKey];
@@ -1498,6 +1572,7 @@ export class PilotStore {
 
       const nowUtc = new Date().toISOString();
       const digitsOnly = input.phoneDisplay.replace(/[^+\d]/g, '') || '112';
+      const moderatorVerified = input.actorRole === 'moderator';
       const responder: MarketplaceResponder = {
         responderId: `resp-${crypto.randomUUID().slice(0, 8)}`,
         tier: input.tier,
@@ -1512,12 +1587,14 @@ export class PilotStore {
         phoneDisplay: input.phoneDisplay.trim().slice(0, 40),
         phoneDial: digitsOnly,
         capabilities: input.capabilities.slice(0, 4),
-        verifiedBadge: 'Community Enrolled · Pending Field Check',
-        availableNow: true,
+        verifiedBadge: moderatorVerified
+          ? 'Moderator Verified Safe-Haven'
+          : 'Community Nominated · Pending Field Verification',
+        availableNow: moderatorVerified,
         isSyntheticPilot: true,
       };
 
-      this.state.marketplaceResponders.unshift(responder);
+      this.state.marketplaceResponders.push(responder);
       const responseBody = { responder, replayed: false };
       this.state.idempotency[idemKey] = {
         key: input.idempotencyKey,
