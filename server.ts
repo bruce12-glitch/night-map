@@ -1,11 +1,15 @@
 import crypto from 'node:crypto';
+import http from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
 import { openTransit } from './integration/transit.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import Decimal from 'decimal.js';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { computeCampusRoutes } from './src/domain/routing.ts';
+import { haversineMetres, selectValidatedPickup } from './src/domain/commuterRouting.ts';
 import {
   DEMO_PERSONAS,
   issueSessionToken,
@@ -13,7 +17,24 @@ import {
   verifySessionToken,
   type SessionPrincipal,
 } from './src/server/auth.ts';
+import {
+  CHENNAI_FEATURED_PLACES,
+  CHENNAI_VERIFIED_INFRASTRUCTURE,
+  CHENNAI_VERIFIED_PICKUP_BAYS,
+} from './src/server/chennaiVerifiedData.ts';
 import { fetchGroundedNewsSafetyBrief } from './src/server/geminiNews.ts';
+import {
+  computeOsmPedestrianRoutes,
+  fetchChennaiWeather,
+  fetchOverpassNearbyPlaces,
+  searchChennaiNominatim,
+} from './src/server/osmService.ts';
+import {
+  CHENNAI_CYCLING_ROUTES,
+  CHENNAI_TRANSIT_LINES,
+  fetchBuildings3DInBbox,
+  getTrafficOverlays,
+} from './src/server/mapOverlays.ts';
 import { PilotStore, StoreError } from './src/server/store.ts';
 
 dotenv.config();
@@ -204,6 +225,21 @@ const MarketplaceEnrollSchema = z
   })
   .strict();
 
+const OsmRouteSchema = z
+  .object({
+    origin: LatLngSchema,
+    destination: LatLngSchema,
+    preferStepFree: z.boolean().optional(),
+  })
+  .strict();
+
+const ValidatePickupSchema = z
+  .object({
+    origin: LatLngSchema,
+    originLabel: z.string().max(120).optional(),
+  })
+  .strict();
+
 interface TracedRequest extends Request {
   traceId?: string;
   principal?: SessionPrincipal | null;
@@ -258,8 +294,371 @@ async function startServer() {
   });
 
   // Independently sourced transit places cannot be passed to the walking router.
-  const directory = openTransit();
-  app.get('/api/v1/transit/stops', directory.handler);
+  let directory: ReturnType<typeof openTransit> | null = null;
+  try {
+    directory = openTransit();
+  } catch (err) {
+    console.error('Transit SQLite directory could not be initialized:', err);
+  }
+  app.get('/api/v1/transit/stops', (req: Request, res: Response) => {
+    if (!directory) {
+      res.status(503).json({ error: 'Transit directory unavailable' });
+      return;
+    }
+    directory.handler(req, res);
+  });
+
+  // Read-only SQLite handle for geospatial nearby transit stop queries (CMRL, Suburban Rail, MTC)
+  let nearbyTransitStmt: ReturnType<DatabaseSync['prepare']> | null = null;
+  let transitVerifiedDate = '2026-01-01T00:00:00Z';
+  try {
+    const transitDb = new DatabaseSync(path.join(__dirname, 'data/chennai-transit.sqlite'), {
+      readOnly: true,
+    });
+    transitDb.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF');
+    const metaRow = transitDb
+      .prepare("SELECT value FROM metadata WHERE key = 'generated_at'")
+      .get() as { value?: string } | undefined;
+    if (metaRow?.value) transitVerifiedDate = metaRow.value;
+    nearbyTransitStmt = transitDb.prepare(
+      'SELECT id, feed, kind, name, description, lat, lng FROM places WHERE lat BETWEEN ? AND ? AND lng BETWEEN ? AND ? LIMIT 60',
+    );
+  } catch {
+    nearbyTransitStmt = null;
+  }
+
+  // --- Production OpenStreetMap Pedestrian Routing, Weather, Infrastructure, Nearby & Search ---
+  app.post('/api/v1/osm/route', async (req: TracedRequest, res: Response) => {
+    const parsed = OsmRouteSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Provide valid origin and destination coordinates.', req.traceId);
+    }
+    const result = await computeOsmPedestrianRoutes(parsed.data.origin, parsed.data.destination, {
+      preferStepFree: parsed.data.preferStepFree,
+    });
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(result);
+  });
+
+  app.get('/api/v1/weather', async (req: TracedRequest, res: Response) => {
+    const lat = Number(req.query.lat ?? 13.0827);
+    const lng = Number(req.query.lng ?? 80.2707);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Invalid coordinates for weather query.', req.traceId);
+    }
+    const weather = await fetchChennaiWeather({ lat, lng });
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ weather });
+  });
+
+  app.get('/api/v1/infrastructure', (req: TracedRequest, res: Response) => {
+    const lat = Number(req.query.lat ?? 13.0111);
+    const lng = Number(req.query.lng ?? 80.2358);
+    const category = typeof req.query.category === 'string' ? req.query.category.trim() : '';
+    const refPos =
+      Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : { lat: 13.0111, lng: 80.2358 };
+
+    const items = CHENNAI_VERIFIED_INFRASTRUCTURE.filter((p) => !category || p.category === category)
+      .map((p) => ({
+        ...p,
+        distanceMetres: haversineMetres(refPos, p.position).toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN).toFixed(0),
+      }))
+      .sort((a, b) => Number(a.distanceMetres) - Number(b.distanceMetres));
+
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ items });
+  });
+
+  app.get('/api/v1/nearby', async (req: TracedRequest, res: Response) => {
+    const lat = Number(req.query.lat ?? 13.0111);
+    const lng = Number(req.query.lng ?? 80.2358);
+    const rawCat = String(req.query.category ?? 'all').trim().toLowerCase();
+    const allowedCats = new Set(['all', 'hospital', 'pharmacy', 'atm', 'food', 'transit', 'police', 'hostel']);
+    const category = allowedCats.has(rawCat) ? rawCat : 'all';
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Invalid coordinates for nearby query.', req.traceId);
+    }
+
+    const refPos = { lat, lng };
+    type NearbyPlaceOut = {
+      id: string;
+      name: string;
+      tamilName?: string;
+      subtitle: string;
+      address: string;
+      phone?: string;
+      openHours: string;
+      stepFreeEntry?: boolean | null;
+      accessibilityNote?: string;
+      category:
+        | 'transit'
+        | 'hospital'
+        | 'pharmacy'
+        | 'police'
+        | 'atm'
+        | 'food'
+        | 'hostel'
+        | 'campus'
+        | 'open_24h'
+        | 'landmark';
+      lat: number;
+      lng: number;
+      distanceMetres: string;
+      walkMinutes: number;
+      provenance: {
+        source: string;
+        lastVerifiedUtc: string;
+        reliability: 'official' | 'verified_osm' | 'live_sensor' | 'community_verified' | 'estimated';
+      };
+    };
+
+    const collected: NearbyPlaceOut[] = [];
+    const pushWithDistance = (
+      item: Omit<NearbyPlaceOut, 'distanceMetres' | 'walkMinutes'>,
+    ) => {
+      const dist = haversineMetres(refPos, { lat: item.lat, lng: item.lng });
+      const walkMinutes = Math.max(
+        1,
+        dist.div(new Decimal(75)).toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN).toNumber(),
+      );
+      collected.push({
+        ...item,
+        distanceMetres: dist.toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN).toFixed(0),
+        walkMinutes,
+      });
+    };
+
+    // 1. Verified Chennai infrastructure (hospitals, pharmacies, ATMs, food, police, hostels, campus gates)
+    const mapInfraCat = (cat: string): NearbyPlaceOut['category'] => {
+      if (cat === 'campus_gate') return 'campus';
+      if (cat === 'transit_hub') return 'transit';
+      if (
+        cat === 'hospital' ||
+        cat === 'pharmacy' ||
+        cat === 'police' ||
+        cat === 'atm' ||
+        cat === 'food' ||
+        cat === 'hostel' ||
+        cat === 'open_24h'
+      ) {
+        return cat;
+      }
+      return 'landmark';
+    };
+
+    for (const p of CHENNAI_VERIFIED_INFRASTRUCTURE) {
+      const mapped = mapInfraCat(p.category);
+      if (category === 'all' || mapped === category || (category === 'food' && p.category === 'open_24h')) {
+        pushWithDistance({
+          id: p.id,
+          name: p.name,
+          tamilName: p.tamilName,
+          subtitle: `${p.openHours} · ${p.address}`,
+          address: p.address,
+          phone: p.phone,
+          openHours: p.openHours,
+          stepFreeEntry: p.stepFreeEntry,
+          accessibilityNote: p.accessibilityNote,
+          category: mapped,
+          lat: p.position.lat,
+          lng: p.position.lng,
+          provenance: p.provenance,
+        });
+      }
+    }
+
+    // 2. Real Chennai Transit stops from SQLite DB (4,376 CMRL, Suburban Rail, MTC stops)
+    if ((category === 'transit' || category === 'all') && nearbyTransitStmt) {
+      const delta = 0.022; // ~2.4 km radius
+      const rows = nearbyTransitStmt.all(
+        refPos.lat - delta,
+        refPos.lat + delta,
+        refPos.lng - delta,
+        refPos.lng + delta,
+      ) as Array<{
+        id: string;
+        feed: string;
+        kind: string;
+        name: string;
+        description?: string | null;
+        lat: number;
+        lng: number;
+      }>;
+
+      for (const s of rows) {
+        const feedLabel =
+          s.feed === 'cmrl'
+            ? 'Chennai Metro (CMRL)'
+            : s.feed === 'suburban'
+              ? 'Suburban Railway'
+              : 'MTC Bus Stop';
+        pushWithDistance({
+          id: `transit-${s.id}`,
+          name: s.name,
+          subtitle: `${feedLabel}${s.kind === 'station' ? ' · Station' : ''}`,
+          address: s.description?.trim() || `${feedLabel}, Chennai`,
+          phone: s.feed === 'cmrl' ? '1860-425-1515' : s.feed === 'suburban' ? '139' : undefined,
+          openHours:
+            s.feed === 'cmrl'
+              ? '05:00 – 23:00 (CMRL Trains)'
+              : s.feed === 'suburban'
+                ? '04:30 – 23:45 (Suburban Trains)'
+                : '05:00 – 22:30 (MTC Bus Service)',
+          stepFreeEntry: s.feed === 'cmrl' ? true : null,
+          accessibilityNote:
+            s.feed === 'cmrl'
+              ? 'CMRL stations provide lifts and tactile paving.'
+              : 'Verify platform or curbside step access on site.',
+          category: 'transit',
+          lat: s.lat,
+          lng: s.lng,
+          provenance: {
+            source: 'Chennai Transit SQLite (CUMTA / CMRL / MTC · ODbL 1.0)',
+            lastVerifiedUtc: transitVerifiedDate,
+            reliability: 'official',
+          },
+        });
+      }
+    } else if (category === 'transit') {
+      for (const f of CHENNAI_FEATURED_PLACES.filter((x) => x.category === 'transit')) {
+        pushWithDistance({
+          id: f.id,
+          name: f.name,
+          tamilName: f.tamilName,
+          subtitle: f.subtitle,
+          address: f.address,
+          phone: f.phone,
+          openHours: f.openHours,
+          stepFreeEntry: f.stepFreeEntry,
+          accessibilityNote: f.accessibilityNote,
+          category: 'transit',
+          lat: f.lat,
+          lng: f.lng,
+          provenance: f.provenance,
+        });
+      }
+    }
+
+    // 3. Optional live Overpass enrichment for ATMs, food, pharmacies, hospitals, police
+    if (
+      category === 'hospital' ||
+      category === 'pharmacy' ||
+      category === 'atm' ||
+      category === 'food' ||
+      category === 'police'
+    ) {
+      const osmExtras = await fetchOverpassNearbyPlaces(refPos, category);
+      for (const p of osmExtras) {
+        pushWithDistance({
+          id: p.id,
+          name: p.name,
+          tamilName: p.tamilName,
+          subtitle: `${p.openHours} · ${p.address}`,
+          address: p.address,
+          phone: p.phone,
+          openHours: p.openHours,
+          stepFreeEntry: p.stepFreeEntry,
+          accessibilityNote: p.accessibilityNote,
+          category,
+          lat: p.position.lat,
+          lng: p.position.lng,
+          provenance: p.provenance,
+        });
+      }
+    }
+
+    // Deduplicate and sort by exact geodesic distance
+    collected.sort((a, b) => new Decimal(a.distanceMetres).comparedTo(new Decimal(b.distanceMetres)));
+    const seen = new Set<string>();
+    const deduped = collected.filter((item) => {
+      const k = `${item.name.toLowerCase().slice(0, 18)}:${item.lat.toFixed(3)},${item.lng.toFixed(3)}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      category,
+      items: deduped.slice(0, 24),
+      totalCount: deduped.length,
+    });
+  });
+
+  app.get('/api/v1/search', async (req: TracedRequest, res: Response) => {
+    const q = String(req.query.q ?? '').trim();
+    const ql = q.toLowerCase();
+
+    const featured = CHENNAI_FEATURED_PLACES.filter((p) => {
+      if (!ql) return true;
+      return (
+        p.name.toLowerCase().includes(ql) ||
+        p.tamilName.toLowerCase().includes(ql) ||
+        p.subtitle.toLowerCase().includes(ql) ||
+        p.address.toLowerCase().includes(ql) ||
+        p.category.includes(ql)
+      );
+    }).slice(0, 8);
+
+    const mapInfraSearchCategory = (cat: string) => {
+      if (cat === 'police') return 'police' as const;
+      if (cat === 'hospital') return 'hospital' as const;
+      if (cat === 'pharmacy') return 'pharmacy' as const;
+      if (cat === 'atm') return 'atm' as const;
+      if (cat === 'food' || cat === 'open_24h') return 'food' as const;
+      if (cat === 'hostel') return 'hostel' as const;
+      if (cat === 'campus_gate') return 'campus' as const;
+      return 'landmark' as const;
+    };
+
+    const infraMatches = ql
+      ? CHENNAI_VERIFIED_INFRASTRUCTURE.filter(
+          (p) =>
+            p.name.toLowerCase().includes(ql) ||
+            (p.tamilName?.toLowerCase().includes(ql) ?? false) ||
+            p.address.toLowerCase().includes(ql) ||
+            p.category.includes(ql),
+        )
+          .slice(0, 6)
+          .map((p) => ({
+            id: p.id,
+            name: p.name,
+            tamilName: p.tamilName ?? '',
+            subtitle: `${p.openHours} · ${p.address}`,
+            address: p.address,
+            phone: p.phone,
+            openHours: p.openHours,
+            stepFreeEntry: p.stepFreeEntry,
+            accessibilityNote: p.accessibilityNote,
+            category: mapInfraSearchCategory(p.category),
+            lat: p.position.lat,
+            lng: p.position.lng,
+            provenance: p.provenance,
+          }))
+      : [];
+
+    const osmMatches = ql.length >= 3 ? await searchChennaiNominatim(q) : [];
+
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      places: [...featured, ...infraMatches, ...osmMatches].slice(0, 16),
+    });
+  });
+
+  app.post('/api/v1/pickups/validate', (req: TracedRequest, res: Response) => {
+    const parsed = ValidatePickupSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Provide valid origin coordinates.', req.traceId);
+    }
+    const result = selectValidatedPickup(
+      parsed.data.origin,
+      parsed.data.originLabel ?? '',
+      CHENNAI_VERIFIED_PICKUP_BAYS,
+    );
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(result);
+  });
 
   // --- Health & Directory ---
   app.get('/api/v1/health', (req: TracedRequest, res: Response) => {
@@ -847,6 +1246,58 @@ async function startServer() {
     },
   );
 
+  // --- Map Detail Overlays (Public Transport, Traffic, Bicycling, 3D Buildings) ---
+  app.get('/api/v1/map-overlays/transit', (_req: TracedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.json({
+      lines: CHENNAI_TRANSIT_LINES,
+      provenance: 'CUMTA / CMRL / Southern Railway (ODbL 1.0)',
+    });
+  });
+
+  app.get('/api/v1/map-overlays/traffic', async (_req: TracedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const activeAreas = store
+      .getMishapReports()
+      .filter((m) => m.severity === 'critical' || m.severity === 'high_alert')
+      .map((m) => m.title);
+    const data = await getTrafficOverlays(activeAreas);
+    return res.json(data);
+  });
+
+  app.get('/api/v1/map-overlays/bicycling', (_req: TracedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.json({
+      routes: CHENNAI_CYCLING_ROUTES,
+      provenance: 'Chennai cycling tracks & OpenStreetMap cycleways',
+    });
+  });
+
+  app.get('/api/v1/map-overlays/buildings', async (req: TracedRequest, res: Response) => {
+    const bboxSchema = z
+      .object({
+        south: z.coerce.number().min(-90).max(90),
+        west: z.coerce.number().min(-180).max(180),
+        north: z.coerce.number().min(-90).max(90),
+        east: z.coerce.number().min(-180).max(180),
+      })
+      .refine((v) => v.north > v.south && v.east > v.west, 'Invalid bounding box');
+
+    const parsed = bboxSchema.safeParse(req.query);
+    if (!parsed.success) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Valid south, west, north, east bounds required.', req.traceId);
+    }
+
+    const result = await fetchBuildings3DInBbox(
+      parsed.data.south,
+      parsed.data.west,
+      parsed.data.north,
+      parsed.data.east,
+    );
+    res.setHeader('Cache-Control', 'public, max-age=120');
+    return res.json(result);
+  });
+
   // Centralized error handler (never leaks stack traces or sensitive data)
   app.use((err: unknown, req: TracedRequest, res: Response, _next: NextFunction) => {
     if (err instanceof StoreError) {
@@ -861,13 +1312,21 @@ async function startServer() {
     );
   });
 
+  const httpServer = http.createServer(app);
+  let viteServer: { close: () => Promise<void> } | null = null;
+
   // --- Vite dev middleware or production static serving ---
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: 'spa',
     });
+    viteServer = vite;
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
@@ -877,9 +1336,29 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const shutdown = () => {
+    httpServer.close(() => {
+      try {
+        directory?.close();
+      } catch {
+        // Ignore close errors during exit
+      }
+      if (viteServer) {
+        void viteServer.close().finally(() => process.exit(0));
+      } else {
+        process.exit(0);
+      }
+    });
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Chennai NightWalk server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
-void startServer();
+startServer().catch((err) => {
+  console.error('Fatal error starting Chennai NightWalk server:', err);
+  process.exit(1);
+});

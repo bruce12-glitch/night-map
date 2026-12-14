@@ -38,11 +38,10 @@ interface CorridorPreset {
 }
 
 const CORRIDOR_PRESETS: CorridorPreset[] = [
-  { id: 'potheri-fixture', label: 'Potheri (S → D)', originId: 'node-S', destinationId: 'node-D' },
+  { id: 'potheri-fixture', label: 'Potheri', originId: 'node-S', destinationId: 'node-D' },
   { id: 'guindy-adyar', label: 'Guindy → Adyar', originId: 'node-G1', destinationId: 'node-G4' },
   { id: 'tambaram-corridor', label: 'Tambaram → Sanatorium', originId: 'node-T1', destinationId: 'node-T4' },
   { id: 'velachery-omr', label: 'Velachery → OMR', originId: 'node-V1', destinationId: 'node-V4' },
-  { id: 'disconnected-x', label: 'Disconnected test (X)', originId: 'node-S', destinationId: 'node-X' },
 ];
 
 const PILOT_AREA_TO_PRESET: Record<string, CorridorPreset> = {
@@ -191,7 +190,7 @@ export function PlannerView({
       setExpandedItineraryId((prev) =>
         prev && res.options.some((o) => o.optionId === prev)
           ? prev
-          : res.options[0]?.optionId ?? null,
+          : null,
       );
     } catch (err: unknown) {
       if ((err as Error)?.name === 'AbortError') return;
@@ -356,7 +355,7 @@ export function PlannerView({
   );
 
   return (
-    <div id="planner-workspace" className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div id="planner-workspace" data-text={textOnlyMode} data-mode={searchMode} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* Left Column: Search + Route Comparison / Transit Results */}
       <div className="lg:col-span-5 flex flex-col gap-4">
         <section
@@ -365,7 +364,7 @@ export function PlannerView({
         >
           <div className="space-y-3">
             <h1 className="font-display text-lg font-semibold tracking-tight text-slate-950 dark:text-slate-50">
-              Plan After-Dark Travel
+              {searchMode === 'surveyed' ? 'Plan your walk' : searchMode === 'transit' ? 'Find a stop' : 'Find a place'}
             </h1>
 
             <div
@@ -387,7 +386,7 @@ export function PlannerView({
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-slate-200'
                 }`}
               >
-                Night Walks
+                Walk
               </button>
               <button
                 type="button"
@@ -400,7 +399,7 @@ export function PlannerView({
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-slate-200'
                 }`}
               >
-                Chennai Transit
+                Transit
               </button>
               <button
                 type="button"
@@ -416,39 +415,30 @@ export function PlannerView({
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-slate-200'
                 }`}
               >
-                Places Search
+                Places
               </button>
             </div>
           </div>
 
           {searchMode === 'surveyed' && (
             <div className="space-y-3.5">
-              {/* Quick Pilot Corridors */}
-              <div className="flex gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
-                {CORRIDOR_PRESETS.map((preset) => {
-                  const active = originId === preset.originId && destinationId === preset.destinationId;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => {
-                        setOriginId(preset.originId);
-                        setDestinationId(preset.destinationId);
-                      }}
-                      className={`shrink-0 px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
-                        active
-                          ? 'bg-amber-500/12 border-amber-500/70 text-amber-800 dark:text-amber-300'
-                          : 'bg-slate-50 dark:bg-[#0C0F14] border-slate-200 dark:border-white/[0.08] text-slate-700 dark:text-slate-300 hover:border-slate-400 dark:hover:border-white/20'
-                      }`}
-                    >
-                      {preset.label}
-                    </button>
-                  );
-                })}
-              </div>
+              <label id="corridors">
+                Sample walk
+                <select aria-label="Sample walk" value={CORRIDOR_PRESETS.find(item => item.originId === originId && item.destinationId === destinationId)?.id ?? ''}
+                  onChange={event => {
+                    const preset = CORRIDOR_PRESETS.find(item => item.id === event.target.value);
+                    if (preset) {
+                      setOriginId(preset.originId);
+                      setDestinationId(preset.destinationId);
+                    }
+                  }}>
+                  <option value="" disabled>Custom endpoints</option>
+                  {CORRIDOR_PRESETS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+                </select>
+              </label>
 
               {/* Origin & Destination */}
-              <div className="grid grid-cols-1 gap-2.5">
+              <div id="walk-ends" className="grid grid-cols-1 gap-2.5">
                 <div>
                   <label
                     htmlFor="origin-select"
@@ -499,7 +489,7 @@ export function PlannerView({
                     htmlFor="depart-time-select"
                     className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
                   >
-                    Departure (IST)
+                    Leave at (IST)
                   </label>
                   <select
                     id="depart-time-select"
@@ -518,7 +508,7 @@ export function PlannerView({
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
                     <label htmlFor="detour-slider" className="font-medium text-slate-600 dark:text-slate-400">
-                      Max extra walk
+                      Extra walking time
                     </label>
                     <span className="font-mono tabular-nums font-medium text-amber-700 dark:text-amber-400">
                       +{maxExtraMinutes} min
@@ -547,7 +537,7 @@ export function PlannerView({
                     className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white"
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                    {showFilters ? 'Hide options' : 'More options (gate, step-free, GPS)'}
+                    {showFilters ? 'Hide options' : 'Walk preferences'}
                   </button>
                   <button
                     type="button"
@@ -759,7 +749,7 @@ export function PlannerView({
             <div className="space-y-3">
               {!hasMapsApiKey && (
                 <p className="text-xs text-slate-600 dark:text-slate-400">
-                  Google Places search requires <code className="font-mono">VITE_GOOGLE_MAPS_API_KEY</code>. Use{' '}
+                  Place search is unavailable. Try{' '}
                   <button
                     type="button"
                     onClick={() => setSearchMode('transit')}
@@ -767,7 +757,7 @@ export function PlannerView({
                   >
                     Chennai Transit
                   </button>{' '}
-                  for offline stop search across 4,376 Chennai locations.
+                  to look up stations and bus stops.
                 </p>
               )}
 
@@ -919,7 +909,7 @@ export function PlannerView({
             <div className="flex items-baseline justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] pb-3">
               <div>
                 <h2 className="font-display text-base font-semibold text-slate-950 dark:text-slate-50">
-                  Route Options
+                  Walking routes
                 </h2>
                 {routeResult && (
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -1018,7 +1008,7 @@ export function PlannerView({
                         type="button"
                         onClick={() => {
                           setSelectedOptionId(opt.optionId);
-                          setExpandedItineraryId(opt.optionId);
+                          setExpandedItineraryId(null);
                         }}
                         aria-pressed={isSelected}
                         className="w-full text-left py-1 space-y-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 rounded-lg"
@@ -1254,7 +1244,12 @@ export function PlannerView({
                     <li key={place.id}>
                       <button
                         type="button"
-                        onClick={() => setSelectedTransitPlace(place)}
+                        onClick={() => {
+                          setSelectedTransitPlace(place);
+                          if (window.matchMedia('(max-width: 63.99rem)').matches) {
+                            document.getElementById('trip-details')?.scrollIntoView({ block: 'start' });
+                          }
+                        }}
                         className={`w-full text-left py-2.5 px-2.5 rounded-lg transition-colors flex items-start justify-between gap-3 ${
                           selected
                             ? 'bg-amber-50/80 dark:bg-amber-500/[0.08]'
@@ -1324,7 +1319,7 @@ export function PlannerView({
       </div>
 
       {/* Right Column: Interactive Map or Written Directions */}
-      <div className="lg:col-span-7 flex flex-col gap-2.5 lg:sticky lg:top-20 lg:h-[calc(100vh-7rem)]">
+      <div id="trip-details" className="lg:col-span-7 flex flex-col gap-2.5 lg:sticky lg:top-20 lg:h-[calc(100vh-7rem)]">
         <div className="flex-1 min-h-[380px] lg:min-h-0">
           <CampusMap
             graph={graph}

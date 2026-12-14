@@ -1,0 +1,346 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public-safe commuter preferences stored under users/{userId}.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["en", "ta"]
+        },
+        "themePreference": {
+          "type": "string",
+          "enum": ["auto", "dark", "light"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "preferredLanguage", "themePreference", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document under users/{userId}/private/{docId}. Strictly owner-only.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "emergencyContactName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "emergencyContactPhone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "email", "emergencyContactName", "emergencyContactPhone", "updatedAt"]
+    },
+    "SavedPlace": {
+      "title": "SavedPlace",
+      "description": "User-saved commuter destination (Home, Work, Campus, Favorite).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": ["home", "work", "campus", "favorite"]
+        },
+        "address": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 180
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "label", "category", "address", "lat", "lng", "createdAt", "updatedAt"]
+    },
+    "LiveJourney": {
+      "title": "LiveJourney",
+      "description": "Real-time GPS-tracked commuter walking journey with share token and SOS state.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "shareCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "originLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "destinationLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "routeChoice": {
+          "type": "string",
+          "enum": ["fastest", "better_lit", "balanced"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "sos_alert", "completed"]
+        },
+        "currentLat": {
+          "type": "number"
+        },
+        "currentLng": {
+          "type": "number"
+        },
+        "destinationLat": {
+          "type": "number"
+        },
+        "destinationLng": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "shareCode",
+        "originLabel",
+        "destinationLabel",
+        "routeChoice",
+        "status",
+        "currentLat",
+        "currentLng",
+        "destinationLat",
+        "destinationLng",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommunityReport": {
+      "title": "CommunityReport",
+      "description": "Verified commuter street condition, lighting outage, flooding, or road closure report.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "streetlight_out",
+            "road_closure",
+            "flooding",
+            "obstruction",
+            "gathering_hazard",
+            "unsafe_footpath"
+          ]
+        },
+        "areaName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 400
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "gpsVerified": {
+          "type": "boolean"
+        },
+        "reliabilityTier": {
+          "type": "string",
+          "enum": ["community_unverified", "moderator_verified"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "verified", "resolved", "dismissed"]
+        },
+        "moderatorNote": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "authorId",
+        "authorLabel",
+        "category",
+        "areaName",
+        "description",
+        "lat",
+        "lng",
+        "gpsVerified",
+        "reliabilityTier",
+        "status",
+        "moderatorNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AreaRating": {
+      "title": "AreaRating",
+      "description": "Immutable post-journey street condition rating submitted by a verified commuter.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "areaName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "lightingQuality": {
+          "type": "string",
+          "enum": ["well_lit", "partial", "dark"]
+        },
+        "footpathQuality": {
+          "type": "string",
+          "enum": ["good", "uneven", "blocked"]
+        },
+        "crowdPresence": {
+          "type": "string",
+          "enum": ["active", "moderate", "quiet"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "authorId",
+        "areaName",
+        "lightingQuality",
+        "footpathQuality",
+        "crowdPresence",
+        "note",
+        "lat",
+        "lng",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-scoped commuter preferences (non-PII)."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Owner-only isolated PII (email and emergency contact)."
+    },
+    "/users/{userId}/savedPlaces/{placeId}": {
+      "schema": { "$ref": "#/entities/SavedPlace" },
+      "description": "Owner-only saved commuter destinations."
+    },
+    "/liveJourneys/{journeyId}": {
+      "schema": { "$ref": "#/entities/LiveJourney" },
+      "description": "Active and completed GPS-monitored commuter walking journeys."
+    },
+    "/communityReports/{reportId}": {
+      "schema": { "$ref": "#/entities/CommunityReport" },
+      "description": "Community street condition reports with moderator verification workflow."
+    },
+    "/areaRatings/{ratingId}": {
+      "schema": { "$ref": "#/entities/AreaRating" },
+      "description": "Append-only post-journey qualitative street condition ratings."
+    }
+  }
+}

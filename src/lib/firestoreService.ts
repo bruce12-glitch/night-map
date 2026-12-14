@@ -1,0 +1,468 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  type Timestamp,
+} from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
+
+export type LanguageCode = 'en' | 'ta';
+export type ThemePreference = 'auto' | 'dark' | 'light';
+export type SavedPlaceCategory = 'home' | 'work' | 'campus' | 'favorite';
+export type RouteChoiceKey = 'fastest' | 'better_lit' | 'balanced';
+export type JourneyStatus = 'active' | 'sos_alert' | 'completed';
+export type ReportKind =
+  | 'streetlight_out'
+  | 'road_closure'
+  | 'flooding'
+  | 'obstruction'
+  | 'gathering_hazard'
+  | 'unsafe_footpath';
+export type ReportStatus = 'pending' | 'verified' | 'resolved' | 'dismissed';
+
+export interface UserProfileDoc {
+  uid: string;
+  displayName: string;
+  preferredLanguage: LanguageCode;
+  themePreference: ThemePreference;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface UserPrivateDoc {
+  ownerId: string;
+  email: string;
+  emergencyContactName: string;
+  emergencyContactPhone: string;
+  updatedAt?: Timestamp;
+}
+
+export interface SavedPlaceDoc {
+  id: string;
+  ownerId: string;
+  label: string;
+  category: SavedPlaceCategory;
+  address: string;
+  lat: number;
+  lng: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface LiveJourneyDoc {
+  id: string;
+  ownerId: string;
+  shareCode: string;
+  originLabel: string;
+  destinationLabel: string;
+  routeChoice: RouteChoiceKey;
+  status: JourneyStatus;
+  currentLat: number;
+  currentLng: number;
+  destinationLat: number;
+  destinationLng: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface CommunityReportDoc {
+  id: string;
+  authorId: string;
+  authorLabel: string;
+  category: ReportKind;
+  areaName: string;
+  description: string;
+  lat: number;
+  lng: number;
+  gpsVerified: boolean;
+  reliabilityTier: 'community_unverified' | 'moderator_verified';
+  status: ReportStatus;
+  moderatorNote: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface AreaRatingDoc {
+  id: string;
+  authorId: string;
+  areaName: string;
+  lightingQuality: 'well_lit' | 'partial' | 'dark';
+  footpathQuality: 'good' | 'uneven' | 'blocked';
+  crowdPresence: 'active' | 'moderate' | 'quiet';
+  note: string;
+  lat: number;
+  lng: number;
+  createdAt?: Timestamp;
+}
+
+function makeDocId(prefix: string): string {
+  const rand =
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 14)
+      : Math.random().toString(36).slice(2, 14);
+  return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+}
+
+function clampStr(v: string, max: number): string {
+  return v.trim().slice(0, max);
+}
+
+export async function ensureUserProfile(
+  uid: string,
+  displayName: string,
+  email: string,
+  preferredLanguage: LanguageCode,
+  themePreference: ThemePreference,
+): Promise<UserProfileDoc> {
+  const path = `users/${uid}`;
+  try {
+    const ref = doc(db, 'users', uid);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      const payload = {
+        uid,
+        displayName: clampStr(displayName || 'Commuter', 80),
+        preferredLanguage,
+        themePreference,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      await setDoc(ref, payload);
+      // Create isolated private PII doc
+      const privRef = doc(db, 'users', uid, 'private', 'contact');
+      await setDoc(privRef, {
+        ownerId: uid,
+        email: clampStr(email || '', 160),
+        emergencyContactName: '',
+        emergencyContactPhone: '',
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        uid,
+        displayName: payload.displayName,
+        preferredLanguage,
+        themePreference,
+      };
+    }
+    return snap.data() as UserProfileDoc;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateUserPreferences(
+  uid: string,
+  updates: { displayName?: string; preferredLanguage?: LanguageCode; themePreference?: ThemePreference },
+): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (updates.displayName !== undefined) payload.displayName = clampStr(updates.displayName || 'Commuter', 80);
+    if (updates.preferredLanguage !== undefined) payload.preferredLanguage = updates.preferredLanguage;
+    if (updates.themePreference !== undefined) payload.themePreference = updates.themePreference;
+    await updateDoc(doc(db, 'users', uid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function loadPrivateContact(uid: string): Promise<UserPrivateDoc | null> {
+  const path = `users/${uid}/private/contact`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'private', 'contact'));
+    return snap.exists() ? (snap.data() as UserPrivateDoc) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function savePrivateContact(
+  uid: string,
+  email: string,
+  emergencyContactName: string,
+  emergencyContactPhone: string,
+): Promise<void> {
+  const path = `users/${uid}/private/contact`;
+  try {
+    const ref = doc(db, 'users', uid, 'private', 'contact');
+    const snap = await getDoc(ref);
+    const payload = {
+      ownerId: uid,
+      email: clampStr(email, 160),
+      emergencyContactName: clampStr(emergencyContactName, 80),
+      emergencyContactPhone: clampStr(emergencyContactPhone, 24),
+      updatedAt: serverTimestamp(),
+    };
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        email: payload.email,
+        emergencyContactName: payload.emergencyContactName,
+        emergencyContactPhone: payload.emergencyContactPhone,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, payload);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function listSavedPlaces(uid: string): Promise<SavedPlaceDoc[]> {
+  const path = `users/${uid}/savedPlaces`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'savedPlaces'),
+      where('ownerId', '==', uid),
+      limit(30),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SavedPlaceDoc, 'id'>) }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createSavedPlace(
+  uid: string,
+  place: { label: string; category: SavedPlaceCategory; address: string; lat: number; lng: number },
+): Promise<SavedPlaceDoc> {
+  const placeId = makeDocId('place');
+  const path = `users/${uid}/savedPlaces/${placeId}`;
+  try {
+    const payload = {
+      ownerId: uid,
+      label: clampStr(place.label, 80),
+      category: place.category,
+      address: clampStr(place.address, 180),
+      lat: place.lat,
+      lng: place.lng,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(doc(db, 'users', uid, 'savedPlaces', placeId), payload);
+    return {
+      id: placeId,
+      ownerId: uid,
+      label: payload.label,
+      category: payload.category,
+      address: payload.address,
+      lat: payload.lat,
+      lng: payload.lng,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function removeSavedPlace(uid: string, placeId: string): Promise<void> {
+  const path = `users/${uid}/savedPlaces/${placeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'savedPlaces', placeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function startCloudJourney(input: {
+  originLabel: string;
+  destinationLabel: string;
+  routeChoice: RouteChoiceKey;
+  currentLat: number;
+  currentLng: number;
+  destinationLat: number;
+  destinationLng: number;
+}): Promise<LiveJourneyDoc> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Sign in to start cloud-synced live journey tracking.');
+  const journeyId = makeDocId('jrn');
+  const shareCode = makeDocId('NW').slice(0, 14);
+  const path = `liveJourneys/${journeyId}`;
+  try {
+    const payload = {
+      ownerId: uid,
+      shareCode,
+      originLabel: clampStr(input.originLabel, 120),
+      destinationLabel: clampStr(input.destinationLabel, 120),
+      routeChoice: input.routeChoice,
+      status: 'active' as JourneyStatus,
+      currentLat: input.currentLat,
+      currentLng: input.currentLng,
+      destinationLat: input.destinationLat,
+      destinationLng: input.destinationLng,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(doc(db, 'liveJourneys', journeyId), payload);
+    return { id: journeyId, ...payload } as unknown as LiveJourneyDoc;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateCloudJourneyPosition(
+  journeyId: string,
+  lat: number,
+  lng: number,
+  status?: JourneyStatus,
+): Promise<void> {
+  const path = `liveJourneys/${journeyId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      currentLat: lat,
+      currentLng: lng,
+      updatedAt: serverTimestamp(),
+    };
+    if (status) payload.status = status;
+    await updateDoc(doc(db, 'liveJourneys', journeyId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeMyJourneys(
+  uid: string,
+  onData: (journeys: LiveJourneyDoc[]) => void,
+): () => void {
+  const path = 'liveJourneys';
+  const q = query(collection(db, path), where('ownerId', '==', uid), limit(20));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<LiveJourneyDoc, 'id'>) }))
+        .sort((a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0));
+      onData(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
+export async function listVerifiedCommunityReports(): Promise<CommunityReportDoc[]> {
+  const path = 'communityReports';
+  try {
+    const q = query(collection(db, path), where('status', '==', 'verified'), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CommunityReportDoc, 'id'>) }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listMyCommunityReports(uid: string): Promise<CommunityReportDoc[]> {
+  const path = 'communityReports';
+  try {
+    const q = query(collection(db, path), where('authorId', '==', uid), limit(30));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CommunityReportDoc, 'id'>) }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listAllReportsForModerator(): Promise<CommunityReportDoc[]> {
+  const path = 'communityReports';
+  try {
+    const q = query(collection(db, path), limit(60));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<CommunityReportDoc, 'id'>) }))
+      .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function submitCommunityReport(input: {
+  category: ReportKind;
+  areaName: string;
+  description: string;
+  lat: number;
+  lng: number;
+  gpsVerified: boolean;
+}): Promise<CommunityReportDoc> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sign in with Google to submit a verified community report.');
+  const reportId = makeDocId('rep');
+  const path = `communityReports/${reportId}`;
+  try {
+    const payload = {
+      authorId: user.uid,
+      authorLabel: clampStr(user.displayName || 'Chennai Commuter', 80),
+      category: input.category,
+      areaName: clampStr(input.areaName, 120),
+      description: clampStr(input.description, 400),
+      lat: input.lat,
+      lng: input.lng,
+      gpsVerified: input.gpsVerified,
+      reliabilityTier: 'community_unverified' as const,
+      status: 'pending' as const,
+      moderatorNote: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(doc(db, 'communityReports', reportId), payload);
+    return { id: reportId, ...payload } as unknown as CommunityReportDoc;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function moderateCommunityReport(
+  reportId: string,
+  status: ReportStatus,
+  moderatorNote: string,
+): Promise<void> {
+  const path = `communityReports/${reportId}`;
+  try {
+    await updateDoc(doc(db, 'communityReports', reportId), {
+      status,
+      reliabilityTier: status === 'verified' ? 'moderator_verified' : 'community_unverified',
+      moderatorNote: clampStr(moderatorNote, 240),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function submitAreaRating(input: {
+  areaName: string;
+  lightingQuality: 'well_lit' | 'partial' | 'dark';
+  footpathQuality: 'good' | 'uneven' | 'blocked';
+  crowdPresence: 'active' | 'moderate' | 'quiet';
+  note: string;
+  lat: number;
+  lng: number;
+}): Promise<AreaRatingDoc> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sign in with Google to rate street conditions.');
+  const ratingId = makeDocId('rat');
+  const path = `areaRatings/${ratingId}`;
+  try {
+    const payload = {
+      authorId: user.uid,
+      areaName: clampStr(input.areaName, 120),
+      lightingQuality: input.lightingQuality,
+      footpathQuality: input.footpathQuality,
+      crowdPresence: input.crowdPresence,
+      note: clampStr(input.note, 240),
+      lat: input.lat,
+      lng: input.lng,
+      createdAt: serverTimestamp(),
+    };
+    await setDoc(doc(db, 'areaRatings', ratingId), payload);
+    return { id: ratingId, ...payload } as unknown as AreaRatingDoc;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}

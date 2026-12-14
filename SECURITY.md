@@ -1,56 +1,46 @@
 # Security & Audit Guide
 
-This document maps authentication boundaries, data stores, external integrations, and known pre-pilot prototype risks in **Chennai NightWalk** so security auditors and automated agents can locate and inspect every surface cleanly.
+This document maps authentication boundaries, Firestore rules, backend APIs, external integrations, and audit targets in **Nightmaps (`night-map`)** so security auditors and automated agents can inspect every surface cleanly.
 
 ## Architecture & Trust Boundaries
 
 | Surface | Primary Files | Trust Boundary / Behaviour |
 | --- | --- | --- |
-| **HTTP API & Schema Validation** | `server.ts` | Express server with 64 KB JSON limit, strict Zod schemas, `X-Trace-Id` propagation, and UUID `Idempotency-Key` enforcement on mutating endpoints. |
-| **Session & Role Auth** | `src/server/auth.ts`, `server.ts` (`/api/v1/session`) | Issues HMAC-SHA256 Bearer tokens (`8h` TTL) for 4 hardcoded `DEMO_PERSONAS` (`student-a`, `student-b`, `moderator-1`, `moderator-2`). |
-| **Operational Persistence** | `src/server/store.ts` | Single-process mutex + atomic JSON persistence in `.nightwalk_data/` (`PilotStore`), optimistic concurrency (`expectedVersion`), and audit log generation. |
-| **Read-Only Transit Directory** | `integration/transit.mjs`, `data/chennai-transit.sqlite` | Opens SQLite with `{ readOnly: true }`, `PRAGMA query_only=ON`, `PRAGMA trusted_schema=OFF`, strict SHA-256 verification on startup, and parameterized prepared statements for `GET /api/v1/transit/stops`. |
-| **Routing & Safety Scoring** | `src/domain/routing.ts`, `src/domain/safety.ts`, `src/domain/fixtures.ts` | Pure deterministic route comparison and `Decimal.js` safety scoring over synthetic/fixture graph segments. |
-| **Ride Handoffs** | `src/domain/providers.ts`, `src/components/RideHandoffView.tsx` | Allowlists `m.uber.com` and `book.olacabs.com` over HTTPS (`validateApprovedHttpsUrl`), gates Ola on `VITE_OLA_UTM_SOURCE`, and keeps Rapido manual-copy only. |
-| **External News Grounding** | `src/server/geminiNews.ts`, `server.ts` (`/api/v1/news-safety`) | Server-side `@google/genai` call (`GEMINI_API_KEY`) with Google Search grounding; filters returned URLs with `isSafeHttpUrl` (`http:` / `https:`). |
-| **Client Map & Places** | `src/App.tsx`, `src/hooks/useChennaiAutocomplete.ts`, `src/components/CampusMap.tsx` | Uses `VITE_GOOGLE_MAPS_API_KEY` in the browser; `index.html` includes defensive error/fetch wrappers for browser extensions. |
+| **Firestore Security Rules** | `firestore.rules`, `firebase-blueprint.json`, `security_spec.md`, `eslint.config.mjs` | Default-deny catch-all; owner-isolated `/users/{userId}/private/{docId}` PII; verified email checks; terminal locking on completed `/liveJourneys`; append-only `/areaRatings`; moderator-only report approval. |
+| **Firebase Client SDK** | `src/lib/firebase.ts`, `src/lib/firestoreService.ts`, `firebase-applet-config.json` | Google Sign-In (`signInWithPopup`) and Firestore CRUD wrapped with structured error reporting (`handleFirestoreError`). |
+| **Express HTTP API** | `server.ts` | 64 KB JSON body limit, strict Zod `.strict()` schemas, `X-Trace-Id` propagation, UUID `Idempotency-Key` checks on mutating endpoints. |
+| **Prototype Session & Role Auth** | `src/server/auth.ts`, `server.ts` (`/api/v1/session`) | HMAC-SHA256 Bearer tokens (`8h` TTL) for 4 hardcoded `DEMO_PERSONAS` (`student-a`, `student-b`, `moderator-1`, `moderator-2`). |
+| **Operational Persistence** | `src/server/store.ts` | Single-process mutex + atomic JSON persistence in `.nightwalk_data/` (`PilotStore`), optimistic concurrency (`expectedVersion`), and audit trail. |
+| **Read-Only Transit Directory** | `integration/transit.mjs`, `data/chennai-transit.sqlite` | Read-only SQLite with `PRAGMA query_only=ON`, `PRAGMA trusted_schema=OFF`, startup SHA-256 verification, and parameterized prepared queries (`/api/v1/transit/stops`, `/api/v1/nearby`). |
+| **OSM / Weather / Overlays** | `src/server/osmService.ts`, `src/server/mapOverlays.ts`, `src/server/chennaiVerifiedData.ts` | Server-side requests to OpenStreetMap / Overpass / Nominatim / Open-Meteo with timeouts (`fetchJsonWithTimeout`) and in-memory TTL caches. |
+| **Routing & Safety Scoring** | `src/domain/commuterRouting.ts`, `src/domain/routing.ts`, `src/domain/safety.ts`, `src/domain/mapLayers.ts` | Pure deterministic route comparison, Decimal.js distance/scoring, and layer helpers. |
+| **Ride Handoffs** | `src/domain/providers.ts`, `src/components/RideHandoffView.tsx` | Allowlists `m.uber.com` and `book.olacabs.com` over HTTPS (`validateApprovedHttpsUrl`), gates Ola on `VITE_OLA_UTM_SOURCE`, keeps Rapido manual-copy only. |
+| **External News Grounding** | `src/server/geminiNews.ts`, `server.ts` (`/api/v1/news-safety`) | Server-side `@google/genai` call (`GEMINI_API_KEY`) with Google Search grounding; filters returned URLs via `isSafeHttpUrl` (`http:` / `https:`). |
 
-## Known Prototype / Pre-Pilot Findings to Audit
+## Key Surfaces to Audit
 
-These items reflect the current prototype implementation and should be evaluated before any public pilot deployment:
+1. **Firestore Rules vs. Client Code (`firestore.rules`, `src/lib/firebase.ts`, `src/lib/firestoreService.ts`)**
+   - Validate all 12 adversarial payloads listed in `security_spec.md`.
+   - Note that `firestore.rules` (`isAdmin()`) and `src/lib/firebase.ts` (`isBootstrappedModerator()`) include a hardcoded bootstrap admin email check alongside `/admins/{uid}`.
 
-1. **Demo Persona Login & Ephemeral Fallback Secret (`src/server/auth.ts`, `server.ts`)**
-   - `POST /api/v1/session` issues valid signed tokens solely from a selectable `personaId` (`DEMO_PERSONAS`) with no password, OAuth/OIDC verification, or MFA.
-   - If `NIGHTWALK_SESSION_SECRET` is unset or shorter than 16 characters, `getSigningSecret()` falls back to an in-memory `EPHEMERAL_FALLBACK_KEY`.
-   - Moderator permissions (`req.principal.role === 'moderator'`) are global rather than scoped by assigned pilot area (`Guindy`, `Tambaram`, `Velachery`).
+2. **Express Demo Auth & Ephemeral Signing Secret (`src/server/auth.ts`, `server.ts`)**
+   - `POST /api/v1/session` issues tokens from selectable `DEMO_PERSONAS` without credential verification; if `NIGHTWALK_SESSION_SECRET` is unset or `< 16` chars, `getSigningSecret()` falls back to `EPHEMERAL_FALLBACK_KEY`.
 
-2. **Anonymous Guest Identity Sharing & Cross-User SOS Visibility (`server.ts`, `src/server/store.ts`)**
-   - Unauthenticated calls to `POST /api/v1/trips/start`, `POST /api/v1/trips/:tripId/telemetry`, `POST /api/v1/trips/:tripId/complete`, `POST /api/v1/sos`, `POST /api/v1/ratings`, and `POST /api/v1/mishaps` default `actorId` to `'guest-traveler'`.
-   - `GET /api/v1/trips/mine` returns `store.getTripsForMember('guest-traveler')` and calls `store.getRecentSosEvents()` without filtering by authenticated `memberId`, exposing recent SOS events across callers.
+3. **Express Guest Fallbacks & Unauthenticated Endpoints (`server.ts`, `src/server/store.ts`)**
+   - Unauthenticated calls to `/api/v1/trips/*`, `/api/v1/sos`, `/api/v1/ratings`, and `/api/v1/mishaps` fall back to `actorId = 'guest-traveler'`.
+   - `GET /api/v1/trips/mine` returns `store.getRecentSosEvents()` without filtering by authenticated `memberId`.
+   - `POST /api/v1/marketplace/dispatch` and `POST /api/v1/marketplace/responders` operate without authentication or responder confirmation.
+   - `POST /api/v1/news-safety` and `POST /api/v1/osm/route` / `GET /api/v1/nearby` are unauthenticated and unthrottled externally facing endpoints.
 
-3. **Simulated Emergency Responder Dispatch & Unauthenticated Enrollment (`server.ts`, `src/server/store.ts`)**
-   - `POST /api/v1/marketplace/dispatch` records a `MarketplaceDispatch` and sets `status: 'en_route'` for `urgent_sos` without responder confirmation or caller authentication.
-   - `POST /api/v1/marketplace/responders` permits unauthenticated callers to enroll new marketplace responders.
-
-4. **Public Notice Fallback to Private Report Text (`src/server/store.ts`)**
-   - In `PilotStore.reviewReport()`, if `input.noticeSummary` is omitted when publishing a notice, `summary` falls back to `report.note`, which can expose private user-submitted report wording publicly.
-
-5. **Unauthenticated Cost / Quota Triggers (`server.ts`)**
-   - `POST /api/v1/news-safety` triggers server-side Gemini API calls (`fetchGroundedNewsSafetyBrief`) without authentication or rate limiting.
-
-6. **Local File Store & No Database Row-Level Security (`src/server/store.ts`)**
-   - State is persisted in a local JSON store (`.nightwalk_data/`) rather than PostgreSQL/PostGIS with SQL migrations and row-level access controls.
-   - `POST /api/v1/mishaps` accepts attachment metadata (`attachmentName`, `attachmentMime`, `attachmentSizeBytes`) without binary upload scanning or signed object storage.
-
-7. **Synthetic Coverage & Pickup Assumptions (`src/domain/fixtures.ts`, `src/domain/routing.ts`, `src/domain/safety.ts`)**
-   - `src/domain/fixtures.ts` holds synthetic pilot corridor nodes/edges and coverage thresholds rather than field-verified Guindy, Tambaram, and Velachery walking networks.
-   - Route responses include numerical safety scores and news-based risk penalties (`evaluateRouteSafetyBreakdown`) alongside plain-language metrics.
+4. **Public Notice Fallback (`src/server/store.ts`)**
+   - `PilotStore.reviewReport()` falls back to `report.note` when `input.noticeSummary` is omitted during `publish_notice`.
 
 ## Verification Commands for Auditors
 
 ```bash
 npm run lint           # TypeScript static check
-npm test               # Domain, store, and SQLite/GeoJSON transit tests
+npm run lint:rules     # ESLint security rules check on firestore.rules
+npm test               # Domain, commuter routing, map layers, store, and transit tests
 npm run transit:build  # Rebuilds and checksum-verifies transit SQLite + GeoJSON
-npm run build          # Production Vite bundle check
+npm run build          # Production Vite + PWA bundle check
 ```

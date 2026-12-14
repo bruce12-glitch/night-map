@@ -1,10 +1,9 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <script>
       (function () {
-        // Isolate uncaught errors thrown strictly by third-party browser extensions
         window.addEventListener(
           'error',
           function (e) {
@@ -22,9 +21,6 @@
           },
           true,
         );
-        // If the host frame exposes window.fetch as a configurable getter-only property,
-        // attach a safe no-op setter so browser extensions attempting `window.fetch = ...`
-        // do not crash while keeping the original getter untouched.
         try {
           var desc = Object.getOwnPropertyDescriptor(window, 'fetch');
           if (desc && desc.get && !desc.set && desc.configurable) {
@@ -35,32 +31,37 @@
               set: function () {},
             });
           }
-        } catch (_) {
-          // Host frame locked window.fetch non-configurably; leave untouched.
-        }
+        } catch (_) {}
       })();
     </script>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Chennai NightWalk — After-Dark Route Comparison &amp; Ride Handoff</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#F2F5F7" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Nightmaps" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <title>Nightmaps — Chennai After-Dark Navigation &amp; Safe Routes</title>
     <meta
       name="description"
-      content="After-dark pedestrian route comparison, verified ride handoff, help directory, and community condition reporting across Chennai and the SRM KTR pilot corridor."
+      content="After-dark pedestrian route comparison, verified ride pickup handoff, live GPS journey sharing, and emergency assistance across Chennai."
     />
-    <meta property="og:title" content="Chennai NightWalk — After-Dark Route Comparison &amp; Ride Handoff" />
+    <meta property="og:title" content="Nightmaps — Chennai After-Dark Navigation &amp; Safe Routes" />
     <meta
       property="og:description"
-      content="Compare walking routes after dark with lighting advisories, gate schedules, verified pickup bays, and accessible text itineraries across Chennai."
+      content="Compare Fastest, Better-lit, and Balanced walking routes across Chennai with real OpenStreetMap roads, lighting coverage, verified police/hospitals, and Tamil support."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&family=Noto+Sans+Tamil:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Tamil:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#F6F7F5] text-slate-900 dark:bg-[#0C0F14] dark:text-slate-100 antialiased selection:bg-amber-500/25">
+  <body class="bg-[#F2F5F7] text-[#1F1F1F] dark:bg-[#1F2022] dark:text-[#E8EAED] antialiased selection:bg-[#007B83]/20 overflow-x-hidden">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -1,0 +1,348 @@
+import type {
+  CommuterRouteRecommendation,
+  DataProvenance,
+  NearbyInfrastructurePoint,
+  PickupValidationResult,
+  WeatherAdvisory,
+} from '../domain/commuterRouting';
+import type { LatLng } from '../domain/types';
+
+export type NearbyExplorerCategory =
+  | 'all'
+  | 'hospital'
+  | 'pharmacy'
+  | 'atm'
+  | 'food'
+  | 'transit'
+  | 'police'
+  | 'hostel';
+
+export interface UnifiedPlaceResult {
+  id: string;
+  name: string;
+  tamilName?: string;
+  subtitle: string;
+  address?: string;
+  phone?: string;
+  openHours?: string;
+  stepFreeEntry?: boolean | null;
+  accessibilityNote?: string;
+  distanceMetres?: string;
+  walkMinutes?: number;
+  category:
+    | 'saved'
+    | 'transit'
+    | 'landmark'
+    | 'hospital'
+    | 'pharmacy'
+    | 'police'
+    | 'campus'
+    | 'atm'
+    | 'food'
+    | 'hostel'
+    | 'open_24h'
+    | 'osm_place';
+  lat: number;
+  lng: number;
+  provenance: DataProvenance;
+}
+
+export interface OsmRouteResponse {
+  routes: CommuterRouteRecommendation[];
+  weather: WeatherAdvisory;
+  nearbyInfrastructure: NearbyInfrastructurePoint[];
+  engine: 'osrm_osm' | 'offline_estimate';
+  fromOfflineCache?: boolean;
+}
+
+const ROUTE_CACHE_KEY = 'nightmaps_offline_routes_v1';
+
+interface StoredOfflineRoute {
+  key: string;
+  savedAtUtc: string;
+  originName: string;
+  destinationName: string;
+  data: OsmRouteResponse;
+}
+
+function getStoredRoutes(): StoredOfflineRoute[] {
+  try {
+    const raw = window.localStorage.getItem(ROUTE_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function getCachedRoutesCount(): number {
+  return getStoredRoutes().length;
+}
+
+function saveRouteOffline(
+  key: string,
+  originName: string,
+  destinationName: string,
+  data: OsmRouteResponse,
+): void {
+  try {
+    const existing = getStoredRoutes().filter((r) => r.key !== key);
+    const updated = [
+      { key, savedAtUtc: new Date().toISOString(), originName, destinationName, data },
+      ...existing,
+    ].slice(0, 12);
+    window.localStorage.setItem(ROUTE_CACHE_KEY, JSON.stringify(updated));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function makeRouteKey(origin: LatLng, destination: LatLng, preferStepFree = false): string {
+  return `${origin.lat.toFixed(4)},${origin.lng.toFixed(4)}->${destination.lat.toFixed(4)},${destination.lng.toFixed(4)}|sf:${preferStepFree ? 1 : 0}`;
+}
+
+export const commuterApi = {
+  async searchLocations(queryText: string): Promise<UnifiedPlaceResult[]> {
+    const q = queryText.trim();
+    const results: UnifiedPlaceResult[] = [];
+
+    const tasks: Promise<void>[] = [];
+
+    // 1. Unified search (featured Chennai places + emergency/student infrastructure + Nominatim)
+    tasks.push(
+      fetch(`/api/v1/search?q=${encodeURIComponent(q)}`)
+        .then((r) => (r.ok ? r.json() : { places: [] }))
+        .then((data: { places?: UnifiedPlaceResult[] }) => {
+          for (const p of data.places ?? []) {
+            results.push(p);
+          }
+        })
+        .catch(() => {}),
+    );
+
+    // 2. Real Chennai Transit SQLite DB (4,376 Metro, Suburban Rail, MTC stops) when query >= 2 chars
+    if (q.length >= 2) {
+      tasks.push(
+        fetch(`/api/v1/transit/stops?q=${encodeURIComponent(q)}&limit=8`)
+          .then((r) => (r.ok ? r.json() : { places: [] }))
+          .then(
+            (data: {
+              metadata?: { generated_at?: string };
+              places?: Array<{
+                id: string;
+                feed: string;
+                kind: string;
+                name: string;
+                description?: string | null;
+                lat: number;
+                lng: number;
+                pilotArea?: string | null;
+              }>;
+            }) => {
+              const verifiedDate = data.metadata?.generated_at ?? '2026-01-01T00:00:00Z';
+              for (const s of data.places ?? []) {
+                const feedLabel =
+                  s.feed === 'cmrl'
+                    ? 'Chennai Metro (CMRL)'
+                    : s.feed === 'suburban'
+                      ? 'Suburban Railway'
+                      : 'MTC Bus Stop';
+                results.push({
+                  id: `transit-${s.id}`,
+                  name: s.name,
+                  subtitle: `${feedLabel}${s.pilotArea ? ` · ${s.pilotArea}` : ''}`,
+                  address: s.description?.trim() || `${feedLabel}, Chennai`,
+                  phone: s.feed === 'cmrl' ? '1860-425-1515' : s.feed === 'suburban' ? '139' : undefined,
+                  openHours:
+                    s.feed === 'cmrl'
+                      ? '05:00 – 23:00 (CMRL Trains)'
+                      : s.feed === 'suburban'
+                        ? '04:30 – 23:45 (Suburban Trains)'
+                        : '05:00 – 22:30 (MTC Bus Service)',
+                  stepFreeEntry: s.feed === 'cmrl' ? true : null,
+                  accessibilityNote:
+                    s.feed === 'cmrl' ? 'CMRL stations provide lifts and tactile paving.' : undefined,
+                  category: 'transit',
+                  lat: s.lat,
+                  lng: s.lng,
+                  provenance: {
+                    source: 'Chennai Transit SQLite (CUMTA / CMRL / MTC · ODbL 1.0)',
+                    lastVerifiedUtc: verifiedDate,
+                    reliability: 'official',
+                  },
+                });
+              }
+            },
+          )
+          .catch(() => {}),
+      );
+    }
+
+    await Promise.all(tasks);
+
+    // Deduplicate by approximate coordinate + lowercased name
+    const seen = new Set<string>();
+    return results.filter((item) => {
+      const k = `${item.name.toLowerCase().slice(0, 20)}:${item.lat.toFixed(3)},${item.lng.toFixed(3)}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  },
+
+  async fetchRoutes(
+    origin: LatLng,
+    destination: LatLng,
+    originName = 'Start',
+    destinationName = 'Destination',
+    preferStepFree = false,
+  ): Promise<OsmRouteResponse> {
+    const key = makeRouteKey(origin, destination, preferStepFree);
+    try {
+      const res = await fetch('/api/v1/osm/route', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ origin, destination, preferStepFree }),
+      });
+      if (!res.ok) throw new Error('Route fetch failed');
+      const data = (await res.json()) as OsmRouteResponse;
+      saveRouteOffline(key, originName, destinationName, data);
+      return data;
+    } catch {
+      const cached = getStoredRoutes().find((r) => r.key === key);
+      if (cached) {
+        return { ...cached.data, fromOfflineCache: true };
+      }
+      throw new Error('Unable to load routes while offline and no cached route matches this pair.');
+    }
+  },
+
+  async fetchNearbyPlaces(
+    pos: LatLng,
+    category: NearbyExplorerCategory = 'all',
+  ): Promise<UnifiedPlaceResult[]> {
+    const q = new URLSearchParams({
+      lat: pos.lat.toFixed(5),
+      lng: pos.lng.toFixed(5),
+      category,
+    });
+    const res = await fetch(`/api/v1/nearby?${q.toString()}`);
+    if (!res.ok) return [];
+    const data = (await res.json()) as { items?: UnifiedPlaceResult[] };
+    return data.items ?? [];
+  },
+
+  async fetchWeather(pos: LatLng): Promise<WeatherAdvisory> {
+    const res = await fetch(`/api/v1/weather?lat=${pos.lat.toFixed(4)}&lng=${pos.lng.toFixed(4)}`);
+    if (!res.ok) throw new Error('Weather unavailable');
+    const data = (await res.json()) as { weather: WeatherAdvisory };
+    return data.weather;
+  },
+
+  async fetchNearbyInfrastructure(
+    pos: LatLng,
+    category?: string,
+  ): Promise<Array<NearbyInfrastructurePoint & { distanceMetres: string }>> {
+    const q = new URLSearchParams({
+      lat: pos.lat.toFixed(5),
+      lng: pos.lng.toFixed(5),
+      ...(category ? { category } : {}),
+    });
+    const res = await fetch(`/api/v1/infrastructure?${q.toString()}`);
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      items: Array<NearbyInfrastructurePoint & { distanceMetres: string }>;
+    };
+    return data.items ?? [];
+  },
+
+  async validateRidePickup(origin: LatLng, originLabel: string): Promise<PickupValidationResult> {
+    const res = await fetch('/api/v1/pickups/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ origin, originLabel }),
+    });
+    if (!res.ok) throw new Error('Pickup validation failed');
+    return (await res.json()) as PickupValidationResult;
+  },
+
+  async fetchTransitOverlay(): Promise<{
+    lines: Array<{
+      id: string;
+      name: string;
+      operator: string;
+      mode: 'metro' | 'suburban_rail' | 'mrts';
+      color: string;
+      stations: Array<{ name: string; lat: number; lng: number }>;
+    }>;
+    provenance: string;
+  }> {
+    const res = await fetch('/api/v1/map-overlays/transit');
+    if (!res.ok) return { lines: [], provenance: '' };
+    return res.json();
+  },
+
+  async fetchTrafficOverlay(): Promise<{
+    corridors: Array<{
+      id: string;
+      name: string;
+      corridorClass: 'highway' | 'arterial' | 'coastal';
+      flow: 'free' | 'moderate' | 'heavy';
+      color: string;
+      estimatedKmh: number;
+      label: string;
+      geometry: LatLng[];
+    }>;
+    istHour: number;
+    updatedAtUtc: string;
+    provenance: string;
+  }> {
+    const res = await fetch('/api/v1/map-overlays/traffic');
+    if (!res.ok) {
+      return { corridors: [], istHour: 20, updatedAtUtc: new Date().toISOString(), provenance: '' };
+    }
+    return res.json();
+  },
+
+  async fetchBicyclingOverlay(): Promise<{
+    routes: Array<{
+      id: string;
+      name: string;
+      surface: string;
+      lightingNote: string;
+      kind: 'dedicated_track' | 'bike_lane' | 'green_corridor';
+      geometry: LatLng[];
+    }>;
+    provenance: string;
+  }> {
+    const res = await fetch('/api/v1/map-overlays/bicycling');
+    if (!res.ok) return { routes: [], provenance: '' };
+    return res.json();
+  },
+
+  async fetchBuildings3DOverlay(bounds: {
+    south: number;
+    west: number;
+    north: number;
+    east: number;
+  }): Promise<{
+    buildings: Array<{
+      id: string;
+      name?: string;
+      heightMeters: number;
+      footprint: LatLng[];
+    }>;
+    source: string;
+  }> {
+    const q = new URLSearchParams({
+      south: bounds.south.toFixed(5),
+      west: bounds.west.toFixed(5),
+      north: bounds.north.toFixed(5),
+      east: bounds.east.toFixed(5),
+    });
+    const res = await fetch(`/api/v1/map-overlays/buildings?${q.toString()}`);
+    if (!res.ok) return { buildings: [], source: '' };
+    return res.json();
+  },
+};

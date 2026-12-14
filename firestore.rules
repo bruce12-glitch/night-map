@@ -1,0 +1,313 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 0: Global Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'iambruce0012@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidLat(lat) {
+      return lat is number && lat >= -90 && lat <= 90;
+    }
+
+    function isValidLng(lng) {
+      return lng is number && lng >= -180 && lng <= 180;
+    }
+
+    // --- Validation Blueprints (Pillar 2: Anti-Update-Gap) ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'preferredLanguage', 'themePreference', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'preferredLanguage', 'themePreference', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.preferredLanguage in ['en', 'ta']
+        && data.themePreference in ['auto', 'dark', 'light']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['ownerId', 'email', 'emergencyContactName', 'emergencyContactPhone', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'email', 'emergencyContactName', 'emergencyContactPhone', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.email is string && data.email.size() <= 160
+        && data.emergencyContactName is string && data.emergencyContactName.size() <= 80
+        && data.emergencyContactPhone is string && data.emergencyContactPhone.size() <= 24
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavedPlace(data) {
+      return data.keys().hasAll(['ownerId', 'label', 'category', 'address', 'lat', 'lng', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'label', 'category', 'address', 'lat', 'lng', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
+        && data.category in ['home', 'work', 'campus', 'favorite']
+        && data.address is string && data.address.size() >= 2 && data.address.size() <= 180
+        && isValidLat(data.lat)
+        && isValidLng(data.lng)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLiveJourney(data) {
+      return data.keys().hasAll([
+          'ownerId', 'shareCode', 'originLabel', 'destinationLabel', 'routeChoice',
+          'status', 'currentLat', 'currentLng', 'destinationLat', 'destinationLng',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'shareCode', 'originLabel', 'destinationLabel', 'routeChoice',
+          'status', 'currentLat', 'currentLng', 'destinationLat', 'destinationLng',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.shareCode is string && data.shareCode.size() >= 6 && data.shareCode.size() <= 32 && data.shareCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.originLabel is string && data.originLabel.size() >= 2 && data.originLabel.size() <= 120
+        && data.destinationLabel is string && data.destinationLabel.size() >= 2 && data.destinationLabel.size() <= 120
+        && data.routeChoice in ['fastest', 'better_lit', 'balanced']
+        && data.status in ['active', 'sos_alert', 'completed']
+        && isValidLat(data.currentLat)
+        && isValidLng(data.currentLng)
+        && isValidLat(data.destinationLat)
+        && isValidLng(data.destinationLng)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommunityReport(data) {
+      return data.keys().hasAll([
+          'authorId', 'authorLabel', 'category', 'areaName', 'description',
+          'lat', 'lng', 'gpsVerified', 'reliabilityTier', 'status',
+          'moderatorNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorId', 'authorLabel', 'category', 'areaName', 'description',
+          'lat', 'lng', 'gpsVerified', 'reliabilityTier', 'status',
+          'moderatorNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.authorId)
+        && data.authorLabel is string && data.authorLabel.size() >= 1 && data.authorLabel.size() <= 80
+        && data.category in ['streetlight_out', 'road_closure', 'flooding', 'obstruction', 'gathering_hazard', 'unsafe_footpath']
+        && data.areaName is string && data.areaName.size() >= 2 && data.areaName.size() <= 120
+        && data.description is string && data.description.size() >= 8 && data.description.size() <= 400
+        && isValidLat(data.lat)
+        && isValidLng(data.lng)
+        && data.gpsVerified is bool
+        && data.reliabilityTier in ['community_unverified', 'moderator_verified']
+        && data.status in ['pending', 'verified', 'resolved', 'dismissed']
+        && data.moderatorNote is string && data.moderatorNote.size() <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAreaRating(data) {
+      return data.keys().hasAll([
+          'authorId', 'areaName', 'lightingQuality', 'footpathQuality',
+          'crowdPresence', 'note', 'lat', 'lng', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'authorId', 'areaName', 'lightingQuality', 'footpathQuality',
+          'crowdPresence', 'note', 'lat', 'lng', 'createdAt'
+        ])
+        && isValidId(data.authorId)
+        && data.authorId == request.auth.uid
+        && data.areaName is string && data.areaName.size() >= 2 && data.areaName.size() <= 120
+        && data.lightingQuality in ['well_lit', 'partial', 'dark']
+        && data.footpathQuality in ['good', 'uneven', 'blocked']
+        && data.crowdPresence in ['active', 'moderate', 'quiet']
+        && data.note is string && data.note.size() <= 240
+        && isValidLat(data.lat)
+        && isValidLng(data.lng)
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection: admins (read-only self check; managed out-of-band) ---
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && request.auth.uid == adminUid;
+      allow list, create, update, delete: if false;
+    }
+
+    // --- Collection: users (Owner-only preferences, PII isolated in /private) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredLanguage', 'themePreference', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+
+      // Subcollection: private PII (Master Gate + Owner-only)
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && isOwner(userId);
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(docId)
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming())
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(docId)
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'emergencyContactName', 'emergencyContactPhone', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+      }
+
+      // Subcollection: savedPlaces (Master Gate + Owner-only)
+      match /savedPlaces/{placeId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(placeId) && isOwner(userId);
+        allow list: if isSignedIn() && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(placeId)
+          && isOwner(userId)
+          && isValidSavedPlace(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(placeId)
+          && isOwner(userId)
+          && isValidSavedPlace(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'category', 'address', 'lat', 'lng', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(placeId) && isOwner(userId);
+      }
+    }
+
+    // --- Collection: liveJourneys (Real GPS tracking + terminal state locking) ---
+    match /liveJourneys/{journeyId} {
+      allow get: if isSignedIn() && isValidId(journeyId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(journeyId)
+        && isValidLiveJourney(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(journeyId)
+        && isValidLiveJourney(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().shareCode == existing().shareCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && existing().status != 'completed'
+            && (
+              // Action: Update live GPS position
+              (incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['currentLat', 'currentLng', 'updatedAt'])) ||
+              // Action: Escalate SOS or mark arrived safe
+              (incoming().status in ['sos_alert', 'completed'] && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'currentLat', 'currentLng', 'updatedAt']))
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidId(journeyId);
+    }
+
+    // --- Collection: communityReports (Moderator verification workflow) ---
+    match /communityReports/{reportId} {
+      allow get: if isValidId(reportId) && (
+        existing().status == 'verified' ||
+        (isSignedIn() && existing().authorId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if resource.data.status == 'verified'
+        || (isSignedIn() && resource.data.authorId == request.auth.uid)
+        || isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidCommunityReport(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().reliabilityTier == 'community_unverified'
+        && incoming().moderatorNote == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidCommunityReport(incoming())
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Moderator review / publish / resolve / dismiss
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reliabilityTier', 'moderatorNote', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    // --- Collection: areaRatings (Immutable append-only post-journey ratings) ---
+    match /areaRatings/{ratingId} {
+      allow get: if isSignedIn() && isValidId(ratingId) && (existing().authorId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.authorId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(ratingId)
+        && isValidAreaRating(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(ratingId);
+    }
+  }
+}
