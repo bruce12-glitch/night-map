@@ -111,3 +111,113 @@ input[type="range"].nightwalk-slider::-webkit-slider-thumb:hover {
     scroll-behavior: auto !important;
   }
 }
+
+/* Coastal palette. Keep the app's existing light and dark mode switches. */
+#nightwalk {
+  --ink: #192d4a; --quiet: #51647c; --paper: #fff; --harbour: #eaf0f6;
+  --well: #f2f6fa; --line: #d9e2ec; --signal: #24579c; --lamp: #a0492b;
+  --unit: .25rem; --pad: clamp(1rem, 2vw, 2rem); --round: 1.4rem; --bar: 4.75rem;
+  background:var(--harbour); color:var(--ink);
+  font-family: "Manrope", "Noto Sans Tamil", sans-serif;
+}
+.dark #nightwalk {
+  --ink:#f1f5ff; --quiet:#b6c4da; --paper:#192942; --harbour:#101d32;
+  --well:#112139; --line:#30435f; --signal:#a1ccff; --lamp:#ffbc86;
+  color-scheme:dark;
+}
+#nightwalk :focus-visible {outline: .17rem solid var(--signal); outline-offset:var(--unit)}
+#nightwalk :is(button,summary,select) {cursor:pointer}
+#nightwalk button:disabled {cursor:default}
+#nightwalk > header {height:var(--bar); background:var(--harbour); border-color:var(--line)}
+#nightwalk > header > *, #nightwalk > main {max-width:94rem; padding-inline:var(--pad)}
+#nightwalk > header > * {gap:1rem}
+#nightwalk > header > * > button {display:flex; align-items:center; gap:.45rem; font-size:1.35rem; font-weight:800; letter-spacing:-.055em; color:var(--ink)}
+#nightwalk > header > * > button svg {color:var(--lamp)}
+#nightwalk header nav {gap:clamp(.65rem,1.85vw,2.1rem)}
+#nightwalk header nav button {display:flex; align-items:center; gap:.4rem; min-height:2.8rem; border:0; font-size:.9rem; color:var(--quiet)}
+#nightwalk header nav button:is(:hover,[aria-current]) {color:var(--signal)}
+#nightwalk header nav button[aria-current] {box-shadow:inset 0 -.15rem var(--signal); font-weight:800}
+#nightwalk header > * > :last-child {gap:.65rem}
+#nightwalk header > * > :last-child > button, #preferences summary {display:flex; align-items:center; justify-content:center; gap:.5rem; min-height:2.75rem; border-radius:3rem; color:var(--ink); background:var(--paper); border:thin solid var(--line)}
+#nightwalk header > * > :last-child > button {color:var(--lamp); padding-inline:1rem}
+#preferences {position:relative}
+#preferences summary {width:2.75rem; list-style:none}
+#preferences summary::-webkit-details-marker {display:none}
+#preferences [aria-label="Workspace controls"] {position:absolute; right:0; top:calc(100% + .6rem); width:min(23rem,88vw); max-height:72dvh; overflow:auto; padding:1.25rem; border:thin solid var(--line); border-radius:1rem; background:var(--paper); box-shadow:0 1rem 3rem #08153040}
+#preferences select {min-width:0; flex:1; max-width:100%}
+#preferences [aria-label] > :first-child {max-width:100%}
+#nightwalk > main {padding-top:var(--pad)}
+#planner-workspace {gap:var(--pad)}
+#planner-workspace > :first-child {gap:0; background:var(--paper); border-radius:var(--round)}
+#planner-workspace section[aria-label] {background:var(--paper); padding:var(--pad); border:0; border-radius:var(--round); color:var(--ink)}
+#planner-workspace > :first-child > section + section {border-top:thin solid var(--line); border-start-start-radius:0; border-start-end-radius:0}
+#planner-workspace :is(h1,h2,h3) {color:var(--ink); font-weight:750; letter-spacing:-.04em}
+#planner-workspace h1 {font-size:clamp(1.8rem,2.6vw,2.4rem); line-height:1.18; margin-bottom:1.35rem}
+#planner-workspace h2 {font-size:1.32rem}
+#planner-workspace [role=tablist] {padding:0; background:transparent; border:0; border-bottom:thin solid var(--line); border-radius:0; gap:0}
+#planner-workspace [role=tab] {background:none; box-shadow:none; font-size:.95rem; padding:.7rem .2rem; border-radius:0; color:var(--quiet); min-height:2.8rem}
+#planner-workspace [role=tab][aria-selected=true] {font-weight:800; color:var(--signal); box-shadow:inset 0 -.18rem var(--signal)}
+#corridors {display:flex; align-items:center; justify-content:space-between; gap:.6rem; font-size:.88rem; color:var(--quiet)}
+#corridors select {max-width:62%; min-height:2.75rem; font-weight:700; color:var(--signal); background:var(--paper); text-align:end}
+#walk-ends {background:var(--well); padding:.2rem 1rem .2rem 2.55rem; border-radius:1rem; gap:0; position:relative}
+#walk-ends::before {content:""; position:absolute; left:1.24rem; top:25%; bottom:25%; border-left:.14rem dotted var(--quiet)}
+#walk-ends > * {position:relative; padding:.7rem 0; min-width:0}
+#walk-ends > * + * {border-top:thin solid var(--line)}
+#walk-ends > *::before {content:""; position:absolute; left:-1.62rem; top:calc(50% - .35rem); width:.76rem; height:.76rem; border-radius:50%; border:.2rem solid var(--signal); background:var(--well)}
+#walk-ends > :last-child::before {background:var(--lamp); border-color:var(--lamp); border-radius:.15rem}
+#walk-ends label {margin:0; color:var(--quiet)}
+#walk-ends select {background:transparent; border:0; padding:.15rem 0; min-height:2rem; font-weight:700; color:var(--ink); font-size:1rem; text-overflow:ellipsis}
+#nightwalk option {background:var(--paper); color:var(--ink)}
+#planner-workspace input[type=range] {accent-color:var(--lamp)}
+#planner-workspace input[type=range]::-webkit-slider-thumb {background:var(--lamp); border-color:var(--paper)}
+#planner-workspace > :last-child {min-width:0}
+#planner-workspace [aria-label="Written itinerary and transit details"] {display:block; overflow-wrap:anywhere}
+#planner-workspace .coast {display:block; width:calc(100% + 2 * var(--pad)); max-width:none; height:auto; margin:calc(-1 * var(--pad)) calc(-1 * var(--pad)) var(--pad)}
+#planner-workspace ol {border:0; padding-inline-start:1.75rem; margin-top:1.2rem}
+#planner-workspace ol li {position:relative; border:0; padding-block:.65rem 1rem}
+#planner-workspace ol li::before {content:""; position:absolute; left:-1.48rem; top:0; bottom:0; width:.15rem; background:var(--signal)}
+#planner-workspace ol li:first-child::before {top:1.4rem}
+#planner-workspace ol li:last-child::before {bottom:calc(100% - 1.4rem)}
+#planner-workspace ol li::after {content:""; position:absolute; top:1rem; left:-1.83rem; background:var(--paper); border:.2rem solid var(--signal); width:.85rem; height:.85rem; border-radius:50%}
+#planner-workspace ol li:last-child::after {border-color:var(--lamp); background:var(--lamp)}
+#nightwalk > nav {background:var(--paper); border-color:var(--line); padding-bottom:env(safe-area-inset-bottom); height:calc(4rem + env(safe-area-inset-bottom))}
+#nightwalk > nav [aria-current] {color:var(--signal)}
+@media (min-width:64rem) {
+  #planner-workspace {grid-template-columns:minmax(24rem, 38%) minmax(0,1fr)}
+  #planner-workspace > * {grid-column:auto}
+  #planner-workspace > :last-child {top:calc(var(--bar) + var(--pad)); height:calc(100dvh - var(--bar) - 2 * var(--pad))}
+}
+@media (max-width:68rem) {#nightwalk header nav svg {display:none}}
+@media (max-width:58rem) {
+  #nightwalk header nav {display:none}
+  #nightwalk > nav {display:grid}
+  #preferences button {display:inline-flex}
+  #nightwalk > main {padding-bottom:calc(6rem + env(safe-area-inset-bottom))}
+}
+@media (max-width:63.99rem) {
+  #planner-workspace > :first-child {display:contents}
+  #planner-workspace > :last-child {grid-row:auto}
+  #planner-workspace > :first-child > section + section {border-radius:var(--round)}
+  #planner-workspace > :last-child:has([data-testid="campus-map-container"]) {height:60dvh}
+  #planner-workspace > :last-child > :first-child:has(.coast) {min-height:0}
+  #planner-workspace .coast {display:none}
+  #planner-workspace[data-text=false] [aria-label="Route and transit search"]::before {content:""; display:block; aspect-ratio:4.3; margin:calc(-1 * var(--pad)) calc(-1 * var(--pad)) 1.2rem; background:url('/chennai-evening.svg') center / cover; border-radius:var(--round) var(--round) 0 0}
+  #planner-workspace [aria-label="Written itinerary and transit details"] {height:auto; min-height:0}
+}
+@media (max-width:32rem) {
+  #nightwalk {--bar:4.1rem; --round:1rem}
+  #nightwalk > header > * {gap:.4rem}
+  #nightwalk > header > * > button {font-size:1.1rem; gap:.2rem}
+  #nightwalk header > * > :last-child > button {padding-inline:.7rem}
+  #nightwalk header > * > :last-child > button svg {display:none}
+  #planner-workspace [aria-label="Written itinerary and transit details"] .justify-between {flex-wrap:wrap}
+}
+
+#trip-details {scroll-margin-top:calc(var(--bar) + 1rem)}
+#planner-workspace [data-testid="route-option-card"]:has([aria-pressed=true]) {background:var(--well); padding:.9rem; margin-inline:0; border-inline-start:.25rem solid var(--signal); border-radius:.65rem}
+#nightwalk main > :not(#planner-workspace) :is(h1,h2) {letter-spacing:-.04em; font-weight:750}
+#nightwalk main > :not(#planner-workspace) section {border-color:var(--line)}
+#nightwalk [aria-label="Workspace controls"] button {min-height:2.75rem}
+@media (max-width:63.99rem) {
+  #planner-workspace:has([data-testid="campus-map-container"]) > :last-child {grid-row:2}
+}

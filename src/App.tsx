@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
 import {
+  Settings2,
   Car,
   Compass,
   FileText,
@@ -173,7 +174,7 @@ export default function App() {
     { id: 'response', label: 'Response', icon: Store },
     { id: 'ride', label: 'Ride', icon: Car },
     { id: 'report', label: 'Report', icon: Flag },
-    { id: 'moderate', label: 'Moderate', icon: ShieldCheck },
+    { id: 'moderate', label: 'Review', icon: ShieldCheck },
   ];
 
   const mobileNavItems: Array<{ id: TabId; label: string; icon: typeof Compass }> = [
@@ -185,7 +186,7 @@ export default function App() {
   ];
 
   const appShell = (
-    <div className="min-h-screen flex flex-col bg-[#F6F7F5] text-slate-900 dark:bg-[#0C0F14] dark:text-slate-100">
+    <div id="nightwalk" className="min-h-screen flex flex-col bg-[#F6F7F5] text-slate-900 dark:bg-[#0C0F14] dark:text-slate-100">
       {/* Mandatory Case A Google Maps Demo Key Quota Warning Banner */}
       {quotaExceeded && (
         <div
@@ -215,7 +216,12 @@ export default function App() {
             onClick={() => setActiveTab('plan')}
             className="font-display text-lg font-semibold tracking-tight text-slate-950 dark:text-slate-50 whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 rounded"
           >
-            NightWalk Chennai
+            <svg viewBox="0 0 40 40" width="36" height="36" fill="none" aria-hidden="true">
+              <path fill="currentColor" d="M33 24A16 16 0 0 1 15 4a16 16 0 1 0 18 20Z"/>
+              <path stroke="currentColor" strokeWidth="3" strokeLinecap="round" d="M20 16h7a3 3 0 0 0 0-6h-3"/>
+              <circle cx="21" cy="10" r="3" fill="currentColor"/>
+            </svg>
+            NightWalk
           </button>
 
           <nav
@@ -236,7 +242,7 @@ export default function App() {
                       : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-slate-100'
                   }`}
                 >
-                  {item.label}
+                  <item.icon size={17} aria-hidden="true" /> {item.label}
                 </button>
               );
             })}
@@ -248,16 +254,18 @@ export default function App() {
               onClick={() => setActiveTab('help')}
               className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0"
             >
-              Help Contacts
+              <PhoneCall size={17} aria-hidden="true" /> Help
             </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 pb-24 md:pb-10 space-y-5">
-        {/* Quiet Controls Strip (no floating telemetry) */}
-        <div
+            <details id="preferences" onKeyDown={event => {
+              if (event.key === 'Escape') {
+                event.currentTarget.open = false;
+                event.currentTarget.querySelector('summary')?.focus();
+              }
+            }} onBlur={event => {
+              if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+            }}>
+              <summary aria-label="Account and display settings"><Settings2 size={21} /></summary>
+              <div
           aria-label="Workspace controls"
           className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200/80 dark:border-white/[0.07] text-xs"
         >
@@ -287,14 +295,14 @@ export default function App() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setActiveTab('ride')}
+              onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); setActiveTab('ride'); }}
               className="md:hidden min-h-[34px] px-2.5 py-1 text-xs font-medium rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#131820] text-slate-700 dark:text-slate-200"
             >
               Ride
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('moderate')}
+              onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); setActiveTab('moderate'); }}
               className="md:hidden min-h-[34px] px-2.5 py-1 text-xs font-medium rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#131820] text-slate-700 dark:text-slate-200"
             >
               Moderate
@@ -348,7 +356,13 @@ export default function App() {
             </button>
           </div>
         </div>
+            </details>
+          </div>
+        </div>
+      </header>
 
+      {/* Main Content Area */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 pb-24 md:pb-10 space-y-5">
         {/* Active Module Screen */}
         {activeTab === 'plan' && (
           <PlannerView

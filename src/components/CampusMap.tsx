@@ -432,14 +432,15 @@ export function CampusMap({
         aria-label="Written itinerary and transit details"
         className="flex flex-col h-full min-h-[380px] bg-white dark:bg-[#131820] border border-slate-200 dark:border-white/[0.08] rounded-2xl p-6 overflow-y-auto space-y-5"
       >
+        {!textOnlyMode && <img className="coast" src="/chennai-evening.svg" alt="" width="900" height="244" />}
         <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200 dark:border-white/[0.08]">
           <div>
             <h2 className="font-display text-lg font-semibold text-slate-950 dark:text-slate-50">
-              {selectedTransitPlace ? 'Transit Stop & Walking Directions' : 'Written Walking Directions'}
+              {selectedTransitPlace ? 'Stop details' : 'Walking directions'}
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
               {!hasApiKey
-                ? 'Text directions active without map tiles.'
+                ? selectedOption ? 'Sample route • Check local conditions before setting out.' : 'Chennai'
                 : 'Low-data text mode active.'}
             </p>
           </div>
@@ -529,7 +530,7 @@ export function CampusMap({
         ) : selectedTransitPlace ? (
           <div className="space-y-2 text-xs text-slate-600 dark:text-slate-400 pt-1">
             <p>
-              Record ID: <span className="font-mono text-slate-800 dark:text-slate-200">{selectedTransitPlace.id}</span>
+              Stop ID: <span className="font-mono text-slate-800 dark:text-slate-200">{selectedTransitPlace.id}</span>
               {selectedTransitPlace.parentId ? (
                 <>
                   {' '}· Parent station:{' '}
@@ -538,15 +539,15 @@ export function CampusMap({
               ) : null}
             </p>
             <p>
-              Use <strong className="text-slate-800 dark:text-slate-200">{selectedTransitPlace.pilotArea ? `Open ${selectedTransitPlace.pilotArea} walks` : 'Night Walks'}</strong> to compare surveyed walking routes, or click{' '}
-              <strong className="text-slate-800 dark:text-slate-200">Plan Ride</strong> to pick up from the nearest bay.
+              Use <strong className="text-slate-800 dark:text-slate-200">{selectedTransitPlace.pilotArea ? `Open ${selectedTransitPlace.pilotArea} walks` : 'Night Walks'}</strong> to compare sample walks, or click{' '}
+              <strong className="text-slate-800 dark:text-slate-200">Plan Ride</strong> to review pickup options.
             </p>
           </div>
         ) : (
           <div className="my-auto py-12 text-center space-y-2">
             <Navigation className="w-6 h-6 mx-auto text-slate-400" aria-hidden="true" />
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Select a route on the left to read step-by-step directions.
+              Choose a walk or transit stop to see the details here.
             </p>
           </div>
         )}
