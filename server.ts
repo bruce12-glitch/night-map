@@ -21,6 +21,11 @@ import {
   CHENNAI_VERIFIED_INFRASTRUCTURE,
   CHENNAI_VERIFIED_PICKUP_BAYS,
 } from './src/server/chennaiVerifiedData.ts';
+import {
+  askMapsLateNight,
+  checkLiveSafeSpotStatus,
+  fetchRouteCorridorContext,
+} from './src/server/geminiMaps.ts';
 import { fetchGroundedNewsSafetyBrief } from './src/server/geminiNews.ts';
 import {
   computeOsmPedestrianRoutes,
@@ -177,6 +182,39 @@ const NewsSafetySchema = z
   .object({
     areaQuery: z.string().trim().min(2).max(120),
     zoneId: z.string().trim().min(1).max(64).nullable().optional(),
+  })
+  .strict();
+
+const AskMapsSchema = z
+  .object({
+    question: z.string().trim().min(2).max(280),
+    position: LatLngSchema,
+    lang: z.enum(['en', 'ta']).optional(),
+    placeContext: z
+      .object({
+        name: z.string().trim().min(1).max(120),
+        address: z.string().trim().max(200).optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+const OpenStatusSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    address: z.string().trim().max(200).optional(),
+    position: LatLngSchema,
+    lang: z.enum(['en', 'ta']).optional(),
+  })
+  .strict();
+
+const CorridorContextSchema = z
+  .object({
+    originLabel: z.string().trim().min(1).max(120),
+    destinationLabel: z.string().trim().min(1).max(120),
+    midpoint: LatLngSchema,
+    lang: z.enum(['en', 'ta']).optional(),
   })
   .strict();
 
@@ -1117,6 +1155,142 @@ async function startServer() {
         502,
         'NEWS_GROUNDING_FAILED',
         'Live grounded safety news check is currently unavailable.',
+        req.traceId,
+      );
+    }
+  });
+
+  // --- Ask Maps & Live Maps Grounding (Server-Side Gemini 4 Hydrogen + googleMaps Tool) ---
+  const sendGeminiGroundingError = (
+    res: Response,
+    err: unknown,
+    fallbackCode: string,
+    fallbackMessage: string,
+    traceId?: string,
+  ) => {
+    const status = (err as { status?: number })?.status;
+    const msg = err instanceof Error ? err.message : String(err ?? '');
+    if (status === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
+      return sendError(
+        res,
+        429,
+        'GEMINI_QUOTA_EXCEEDED',
+        'Live Maps Grounding quota is exhausted on the current Gemini API key. Select a billing-enabled API key in Settings > Secrets to enable Ask Maps, live open-now checks, and corridor context.',
+        traceId,
+      );
+    }
+    if (status === 403 || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID') || msg.includes('GEMINI_API_KEY')) {
+      return sendError(
+        res,
+        403,
+        'GEMINI_KEY_REQUIRED',
+        'Check your Gemini API key in Settings > Secrets to use live Ask Maps grounding.',
+        traceId,
+      );
+    }
+    if (status === 503 || msg.includes('UNAVAILABLE')) {
+      return sendError(
+        res,
+        503,
+        'GEMINI_HIGH_DEMAND',
+        'Ask Maps is experiencing brief high demand. Please retry in a few seconds.',
+        traceId,
+      );
+    }
+    return sendError(res, 502, fallbackCode, fallbackMessage, traceId);
+  };
+
+  app.post('/api/v1/ask-maps', writeRateLimit, async (req: TracedRequest, res: Response) => {
+    const parsed = AskMapsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return sendError(
+        res,
+        400,
+        'VALIDATION_ERROR',
+        'Provide a question (2-280 characters) and valid coordinates.',
+        req.traceId,
+      );
+    }
+    try {
+      const result = await askMapsLateNight({
+        question: parsed.data.question,
+        position: parsed.data.position,
+        placeContext: parsed.data.placeContext,
+        lang: parsed.data.lang ?? 'en',
+      });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.status(200).json(result);
+    } catch (err: unknown) {
+      console.error('Ask Maps grounding failed:', err instanceof Error ? err.message : err);
+      return sendGeminiGroundingError(
+        res,
+        err,
+        'ASK_MAPS_FAILED',
+        'Ask Maps is temporarily unavailable. Please try again in a moment.',
+        req.traceId,
+      );
+    }
+  });
+
+  app.post('/api/v1/maps-grounding/open-status', writeRateLimit, async (req: TracedRequest, res: Response) => {
+    const parsed = OpenStatusSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return sendError(
+        res,
+        400,
+        'VALIDATION_ERROR',
+        'Provide a valid place name and coordinates to check live status.',
+        req.traceId,
+      );
+    }
+    try {
+      const result = await checkLiveSafeSpotStatus({
+        name: parsed.data.name,
+        address: parsed.data.address,
+        position: parsed.data.position,
+        lang: parsed.data.lang ?? 'en',
+      });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.status(200).json(result);
+    } catch (err: unknown) {
+      console.error('Live open-status grounding failed:', err instanceof Error ? err.message : err);
+      return sendGeminiGroundingError(
+        res,
+        err,
+        'OPEN_STATUS_FAILED',
+        'Live open-now status check is currently unavailable.',
+        req.traceId,
+      );
+    }
+  });
+
+  app.post('/api/v1/maps-grounding/corridor-context', writeRateLimit, async (req: TracedRequest, res: Response) => {
+    const parsed = CorridorContextSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return sendError(
+        res,
+        400,
+        'VALIDATION_ERROR',
+        'Provide origin, destination, and midpoint coordinates for corridor context.',
+        req.traceId,
+      );
+    }
+    try {
+      const result = await fetchRouteCorridorContext({
+        originLabel: parsed.data.originLabel,
+        destinationLabel: parsed.data.destinationLabel,
+        midpoint: parsed.data.midpoint,
+        lang: parsed.data.lang ?? 'en',
+      });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.status(200).json(result);
+    } catch (err: unknown) {
+      console.error('Corridor context grounding failed:', err instanceof Error ? err.message : err);
+      return sendGeminiGroundingError(
+        res,
+        err,
+        'CORRIDOR_CONTEXT_FAILED',
+        'Live corridor context is currently unavailable.',
         req.traceId,
       );
     }

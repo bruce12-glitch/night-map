@@ -1,6 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
+import { APIProvider } from '@vis.gl/react-google-maps';
 import {
+  AlertTriangle,
   Banknote,
   ChevronLeft,
   ChevronRight,
@@ -8,6 +10,7 @@ import {
   Globe,
   Home,
   LocateFixed,
+  Map as MapIcon,
   Moon,
   Navigation,
   PhoneCall,
@@ -15,6 +18,7 @@ import {
   PlusCircle,
   Shield,
   ShieldAlert,
+  Sparkles,
   Stethoscope,
   Sun,
   TrainFront,
@@ -31,6 +35,7 @@ import {
   type NearbyInfrastructurePoint,
   type WeatherAdvisory,
 } from './domain/commuterRouting';
+import { computeBearingDegrees, resolveStepCoordinate } from './domain/liveWalkGuidance';
 import { buildRouteShareUrl, parseSharedUrlParams } from './domain/shareLinks';
 import type { LatLng } from './domain/types';
 import { t, type Lang } from './i18n/translations';
@@ -64,13 +69,18 @@ import {
   type SavedPlaceDoc,
   type ThemePreference,
 } from './lib/firestoreService';
+import { useGoogleWalkingRoutes } from './hooks/useGoogleWalkingRoutes';
+import { AskMapsDrawer, type AskMapsPlaceContext } from './components/AskMapsDrawer';
 import { CommuterMap } from './components/CommuterMap';
 import { ExploreDirectionsPanel } from './components/ExploreDirectionsPanel';
+import { GoogleCommuterMap } from './components/GoogleCommuterMap';
+import { LiveWalkHud } from './components/LiveWalkHud';
 import { LocationSearchBar, type SelectedLocation } from './components/LocationSearchBar';
 import { NearbyPlacesDrawer } from './components/NearbyPlacesDrawer';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { PlaceDetailsCard } from './components/PlaceDetailsCard';
 import { RouteBottomSheet } from './components/RouteBottomSheet';
+import { StreetViewModal, type StreetViewTarget } from './components/StreetViewModal';
 
 const ContributeView = lazy(() =>
   import('./components/ContributeView').then((m) => ({ default: m.ContributeView })),
@@ -149,6 +159,52 @@ function useIsDesktop(): boolean {
   return isDesktop;
 }
 
+const GOOGLE_MAPS_API_KEY =
+  (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() || '';
+
+/**
+ * Headless bridge mounted strictly inside <APIProvider> to compute modern Google Routes API
+ * walking directions without invoking useMapsLibrary outside APIProvider.
+ */
+function GoogleRoutesBridge({
+  origin,
+  destination,
+  preferStepFree,
+  infrastructure,
+  onUpdate,
+}: {
+  origin: LatLng;
+  destination: LatLng;
+  preferStepFree: boolean;
+  infrastructure: NearbyInfrastructurePoint[];
+  onUpdate: (state: {
+    routes: CommuterRouteRecommendation[] | null;
+    loading: boolean;
+    error: string | null;
+  }) => void;
+}) {
+  const result = useGoogleWalkingRoutes({
+    origin,
+    destination,
+    preferStepFree,
+    enabled: true,
+    infrastructure,
+  });
+
+  const onUpdateRef = useRef(onUpdate);
+  onUpdateRef.current = onUpdate;
+
+  useEffect(() => {
+    onUpdateRef.current({
+      routes: result.routes,
+      loading: result.loading,
+      error: result.error,
+    });
+  }, [result.routes, result.loading, result.error]);
+
+  return null;
+}
+
 export default function App() {
   const isDesktop = useIsDesktop();
   const [activeTab, setActiveTab] = useState<PrimaryTab>('explore');
@@ -156,6 +212,34 @@ export default function App() {
   const [journeysSubTab, setJourneysSubTab] = useState<'live' | 'ride'>('live');
   const [sosOpen, setSosOpen] = useState(false);
   const [setHomeOpen, setSetHomeOpen] = useState(false);
+
+  // Google Maps Platform dual-engine state & Case A demo-key quota defense
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+  const [preferOfflineOsm, setPreferOfflineOsm] = useState(false);
+  const [googleRouteState, setGoogleRouteState] = useState<{
+    routes: CommuterRouteRecommendation[] | null;
+    loading: boolean;
+    error: string | null;
+  }>({ routes: null, loading: false, error: null });
+
+  // Ask Maps Q&A, Street View 360 modal, and Live Walking Guidance HUD
+  const [askMapsOpen, setAskMapsOpen] = useState(false);
+  const [askMapsPlaceContext, setAskMapsPlaceContext] = useState<AskMapsPlaceContext | null>(null);
+  const [streetViewTarget, setStreetViewTarget] = useState<StreetViewTarget | null>(null);
+  const [liveWalkHudActive, setLiveWalkHudActive] = useState(false);
+
+  const useGoogleMaps = Boolean(GOOGLE_MAPS_API_KEY) && !gmpQuotaExceeded && !preferOfflineOsm;
+
+  useEffect(() => {
+    const onQuotaExceeded = () => {
+      setGmpQuotaExceeded(true);
+      setGoogleRouteState({ routes: null, loading: false, error: null });
+      // Strict ToS isolation: clear any Google Places item before switching to Leaflet/OSM fallback
+      setSelectedPlace((prev) => (prev?.id.startsWith('gplace-') ? null : prev));
+    };
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
 
   // Quick map category pin toggles (synced between floating Google Maps chips & Map Layers drawer)
   const [showPolice, setShowPolice] = useState(true);
@@ -775,7 +859,66 @@ export default function App() {
     );
   }, [selectedPlace, savedPlaces]);
 
-  const activeRoute = routes.find((r) => r.choiceKey === selectedChoice) ?? routes[0] ?? null;
+  // Strict ToS engine routing: Leaflet/OSM fallback NEVER receives Google Routes API results
+  const displayedRoutes = useMemo(() => {
+    if (useGoogleMaps) {
+      if (googleRouteState.routes && googleRouteState.routes.length > 0) {
+        return googleRouteState.routes;
+      }
+      return routes;
+    }
+    return routes;
+  }, [useGoogleMaps, googleRouteState.routes, routes]);
+
+  const effectiveRouteLoading = useGoogleMaps
+    ? googleRouteState.loading && displayedRoutes.length === 0
+    : routeLoading;
+
+  const effectiveRouteError = useGoogleMaps
+    ? displayedRoutes.length === 0
+      ? googleRouteState.error || routeError
+      : null
+    : routeError;
+
+  const activeRoute =
+    displayedRoutes.find((r) => r.choiceKey === selectedChoice) ?? displayedRoutes[0] ?? null;
+
+  const handleOpenAskMapsGlobal = useCallback(() => {
+    setAskMapsPlaceContext(null);
+    setAskMapsOpen(true);
+  }, []);
+
+  const handleOpenAskMapsPlace = useCallback((ctx: AskMapsPlaceContext) => {
+    setAskMapsPlaceContext(ctx);
+    setAskMapsOpen(true);
+  }, []);
+
+  const handleSelectStreetViewStep = useCallback(
+    (stepIdx: number) => {
+      if (!activeRoute || stepIdx < 0 || stepIdx >= activeRoute.steps.length) return;
+      const step = activeRoute.steps[stepIdx];
+      const pos =
+        resolveStepCoordinate(activeRoute.steps, stepIdx, activeRoute.geometry) ??
+        destination.position;
+      const heading = step.startLocation
+        ? computeBearingDegrees(step.startLocation, pos)
+        : 0;
+      setStreetViewTarget({
+        position: pos,
+        title: `Step ${stepIdx + 1}: ${step.instruction}`,
+        subtitle: step.roadName,
+        heading,
+        stepIndex: stepIdx,
+      });
+    },
+    [activeRoute, destination.position],
+  );
+
+  const handleLaunchLiveWalk = useCallback((route: CommuterRouteRecommendation) => {
+    setSelectedChoice(route.choiceKey);
+    setLiveWalkHudActive(true);
+    setActiveTab('explore');
+  }, []);
 
   const navTabs: Array<{ id: PrimaryTab; label: string; icon: typeof Compass }> = [
     { id: 'explore', label: t(lang, 'tabExplore'), icon: Compass },
@@ -826,6 +969,11 @@ export default function App() {
             userGps={userGps}
             onUpdateUserGps={setUserGps}
             onOpenEmergency={() => setSosOpen(true)}
+            onLaunchLiveWalkHud={() => {
+              setLiveWalkHudActive(true);
+              setActiveTab('explore');
+            }}
+            onOpenStreetView={(target) => setStreetViewTarget(target)}
           />
         </Suspense>
       );
@@ -885,8 +1033,45 @@ export default function App() {
     );
   };
 
-  return (
-    <div className="h-dvh w-screen overflow-hidden flex flex-col md:flex-row bg-[#F2F5F7] text-[#1F1F1F] dark:bg-[#1F2022] dark:text-[#E8EAED]">
+  const appShell = (
+    <div className="h-dvh w-screen overflow-hidden flex flex-col bg-[#F2F5F7] text-[#1F1F1F] dark:bg-[#1F2022] dark:text-[#E8EAED]">
+      {/* Mandatory Case A Demo-Key Quota Exceeded Sticky Amber Banner */}
+      {gmpQuotaExceeded && (
+        <div
+          role="alert"
+          data-testid="gmp-quota-banner"
+          className="sticky top-0 z-[900] w-full bg-[#FEF7E0] dark:bg-[#3A2B05] border-b border-[#F9AB00] px-4 py-2 text-xs text-[#7A4100] dark:text-[#FDD663] flex flex-wrap items-center justify-between gap-2 shrink-0"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>
+              <strong>Live map quota reached</strong> — Switched automatically to Offline /
+              OpenStreetMap mode until quota resets. If you are the app owner, visit the{' '}
+              <a
+                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-semibold"
+              >
+                maps developer site
+              </a>{' '}
+              for instructions to update your account.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {useGoogleMaps && (
+        <GoogleRoutesBridge
+          origin={origin.position}
+          destination={destination.position}
+          preferStepFree={preferStepFree}
+          infrastructure={infrastructure}
+          onUpdate={setGoogleRouteState}
+        />
+      )}
+
+      <div className="flex-1 min-h-0 w-full overflow-hidden flex flex-col md:flex-row">
       <OfflineIndicator lang={lang} />
 
       {/* =================================================================== */}
@@ -1003,6 +1188,8 @@ export default function App() {
                   onSetAsStart={handleSetPlaceAsStart}
                   onSavePlace={handleAddSavedPlace}
                   onRemoveSavedPlace={handleDeleteSavedPlace}
+                  onAskPlace={handleOpenAskMapsPlace}
+                  onOpenStreetView={(target) => setStreetViewTarget(target)}
                 />
               ) : nearbyCategory ? (
                 <NearbyPlacesDrawer
@@ -1026,13 +1213,13 @@ export default function App() {
                   homePlace={homePlace}
                   userGps={userGps}
                   savedPlaces={savedPlaces}
-                  routes={routes}
+                  routes={displayedRoutes}
                   selectedChoice={selectedChoice}
                   preferStepFree={preferStepFree}
                   weather={weather}
-                  loading={routeLoading}
-                  error={routeError}
-                  fromOfflineCache={fromOfflineCache}
+                  loading={effectiveRouteLoading}
+                  error={effectiveRouteError}
+                  fromOfflineCache={!useGoogleMaps && fromOfflineCache}
                   gpsBusy={gpsBusy}
                   onChangeOrigin={setOrigin}
                   onChangeDestination={setDestination}
@@ -1044,17 +1231,15 @@ export default function App() {
                   onShareRoute={handleShareActiveRoute}
                   onInspectPlace={handleInspectPlace}
                   onOpenSetHome={() => setSetHomeOpen(true)}
-                  onStartLiveJourney={(route) => {
-                    setSelectedChoice(route.choiceKey);
-                    setJourneysSubTab('live');
-                    setActiveTab('journeys');
-                    setDesktopPanelOpen(true);
-                  }}
+                  onStartLiveJourney={handleLaunchLiveWalk}
                   onBookRide={() => {
                     setJourneysSubTab('ride');
                     setActiveTab('journeys');
                     setDesktopPanelOpen(true);
                   }}
+                  googleMapsActive={useGoogleMaps}
+                  onOpenAskMaps={handleOpenAskMapsGlobal}
+                  onOpenStreetView={(target) => setStreetViewTarget(target)}
                 />
               )
             ) : (
@@ -1090,121 +1275,219 @@ export default function App() {
             activeTab === 'explore' ? 'block' : 'hidden md:block'
           } relative w-full h-[calc(100dvh-64px)] md:h-full`}
         >
-          <CommuterMap
-            theme={resolvedTheme}
-            lang={lang}
-            origin={origin}
-            destination={destination}
-            homePlace={homePlace}
-            userGps={userGps}
-            userGpsAccuracyMetres={userGpsAccuracy}
-            gpsFocusSeq={gpsFocusSeq}
-            gpsNotice={gpsNotice}
-            routes={routes}
-            selectedChoice={selectedChoice}
-            onSelectChoice={setSelectedChoice}
-            infrastructure={infrastructure}
-            nearbyPlaces={nearbyPlaces}
-            selectedPlace={selectedPlace}
-            onInspectPlace={handleInspectPlace}
-            verifiedReports={verifiedReports}
-            onRequestGps={() => handleRequestGps(false, false)}
-            gpsBusy={gpsBusy}
-            showPolice={showPolice}
-            showHospitals={showHospitals}
-            showPharmacies={showPharmacies}
-            onTogglePolice={setShowPolice}
-            onToggleHospitals={setShowHospitals}
-            onTogglePharmacies={setShowPharmacies}
-            onMapCenterChange={setMapCenter}
-            showSearchAreaButton={Boolean(
-              nearbyCategory &&
-                nearbyAnchor &&
-                haversineMetres(mapCenter, nearbyAnchor).toNumber() > 350,
-            )}
-            onSearchThisArea={() => setNearbyAnchor(mapCenter)}
-            hasActivePlaceFocus={Boolean(selectedPlace)}
-          />
+          {useGoogleMaps ? (
+            <GoogleCommuterMap
+              theme={resolvedTheme}
+              lang={lang}
+              origin={origin}
+              destination={destination}
+              homePlace={homePlace}
+              userGps={userGps}
+              userGpsAccuracyMetres={userGpsAccuracy}
+              gpsFocusSeq={gpsFocusSeq}
+              gpsNotice={gpsNotice}
+              routes={displayedRoutes}
+              selectedChoice={selectedChoice}
+              onSelectChoice={setSelectedChoice}
+              infrastructure={infrastructure}
+              nearbyPlaces={nearbyPlaces}
+              selectedPlace={selectedPlace}
+              onInspectPlace={handleInspectPlace}
+              onOpenStreetView={(target) => setStreetViewTarget(target)}
+              verifiedReports={verifiedReports}
+              onRequestGps={() => handleRequestGps(false, false)}
+              gpsBusy={gpsBusy}
+              showPolice={showPolice}
+              showHospitals={showHospitals}
+              showPharmacies={showPharmacies}
+              onTogglePolice={setShowPolice}
+              onToggleHospitals={setShowHospitals}
+              onTogglePharmacies={setShowPharmacies}
+              onMapCenterChange={setMapCenter}
+              showSearchAreaButton={Boolean(
+                nearbyCategory &&
+                  nearbyAnchor &&
+                  haversineMetres(mapCenter, nearbyAnchor).toNumber() > 350,
+              )}
+              onSearchThisArea={() => setNearbyAnchor(mapCenter)}
+              hasActivePlaceFocus={Boolean(selectedPlace)}
+            />
+          ) : (
+            <CommuterMap
+              theme={resolvedTheme}
+              lang={lang}
+              origin={origin}
+              destination={destination}
+              homePlace={homePlace}
+              userGps={userGps}
+              userGpsAccuracyMetres={userGpsAccuracy}
+              gpsFocusSeq={gpsFocusSeq}
+              gpsNotice={gpsNotice}
+              routes={routes}
+              selectedChoice={selectedChoice}
+              onSelectChoice={setSelectedChoice}
+              infrastructure={infrastructure}
+              nearbyPlaces={nearbyPlaces}
+              selectedPlace={selectedPlace?.id.startsWith('gplace-') ? null : selectedPlace}
+              onInspectPlace={handleInspectPlace}
+              verifiedReports={verifiedReports}
+              onRequestGps={() => handleRequestGps(false, false)}
+              gpsBusy={gpsBusy}
+              showPolice={showPolice}
+              showHospitals={showHospitals}
+              showPharmacies={showPharmacies}
+              onTogglePolice={setShowPolice}
+              onToggleHospitals={setShowHospitals}
+              onTogglePharmacies={setShowPharmacies}
+              onMapCenterChange={setMapCenter}
+              showSearchAreaButton={Boolean(
+                nearbyCategory &&
+                  nearbyAnchor &&
+                  haversineMetres(mapCenter, nearbyAnchor).toNumber() > 350,
+              )}
+              onSearchThisArea={() => setNearbyAnchor(mapCenter)}
+              hasActivePlaceFocus={Boolean(selectedPlace)}
+            />
+          )}
+
+          {/* Live Walking Guidance Turn-by-Turn HUD Overlay */}
+          {liveWalkHudActive && activeRoute && (
+            <LiveWalkHud
+              lang={lang}
+              origin={origin}
+              destination={destination}
+              route={activeRoute}
+              userGps={userGps}
+              onUpdateUserGps={setUserGps}
+              onOpenStreetView={(target) => setStreetViewTarget(target)}
+              onOpenSos={() => setSosOpen(true)}
+              onArrivedSafe={() => {
+                setLiveWalkHudActive(false);
+                setJourneysSubTab('live');
+                setActiveTab('journeys');
+                setDesktopPanelOpen(true);
+              }}
+              onStopHud={() => setLiveWalkHudActive(false)}
+            />
+          )}
 
           {/* Desktop Floating Google Maps Category & Action Chips (Top-Left of Map) */}
-          <div className="hidden md:flex absolute top-3 left-3 z-[430] items-center gap-1.5 max-w-[calc(100%-156px)] overflow-x-auto no-scrollbar pb-1">
-            {homePlace ? (
-              <div className="inline-flex items-center rounded-full bg-white dark:bg-[#282A2D] gmap-shadow overflow-hidden shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleNavigateHome(homePlace)}
-                  className="h-8 pl-2.5 pr-2 text-[12px] font-medium text-[#1F1F1F] dark:text-[#E8EAED] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] inline-flex items-center gap-1 whitespace-nowrap transition-colors"
-                >
-                  <Home className="w-3.5 h-3.5 text-[#007B83] dark:text-[#56C8D0]" aria-hidden="true" />
-                  {homePlace.label.trim().toLowerCase() === 'home'
-                    ? t(lang, 'goHome')
-                    : `${t(lang, 'goHome')} · ${homePlace.label}`}
-                </button>
+          {!liveWalkHudActive && (
+            <div className="hidden md:flex absolute top-3 left-3 z-[430] items-center gap-1.5 max-w-[calc(100%-250px)] overflow-x-auto no-scrollbar pb-1">
+              <button
+                type="button"
+                onClick={handleOpenAskMapsGlobal}
+                data-testid="map-ask-maps-chip"
+                className="h-8 px-3 rounded-full bg-white dark:bg-[#282A2D] hover:bg-[#D3F0F4]/60 dark:hover:bg-[#1E3B3F] border border-[#007B83]/45 dark:border-[#56C8D0]/50 text-[#1F1F1F] dark:text-[#E8EAED] text-[12px] font-semibold gmap-shadow inline-flex items-center gap-1.5 whitespace-nowrap transition-colors shrink-0"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#007B83] dark:text-[#56C8D0]" aria-hidden="true" />
+                <span>Ask Maps</span>
+              </button>
+
+              {homePlace ? (
+                <div className="inline-flex items-center rounded-full bg-white dark:bg-[#282A2D] gmap-shadow overflow-hidden shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleNavigateHome(homePlace)}
+                    className="h-8 pl-2.5 pr-2 text-[12px] font-medium text-[#1F1F1F] dark:text-[#E8EAED] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                  >
+                    <Home className="w-3.5 h-3.5 text-[#007B83] dark:text-[#56C8D0]" aria-hidden="true" />
+                    {homePlace.label.trim().toLowerCase() === 'home'
+                      ? t(lang, 'goHome')
+                      : `${t(lang, 'goHome')} · ${homePlace.label}`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSetHomeOpen(true)}
+                    aria-label={t(lang, 'editHome')}
+                    className="h-8 px-2 border-l border-[#E3E8EC] dark:border-[#3C4043] text-[11px] font-medium text-[#5E6368] dark:text-[#9AA0A6] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] transition-colors"
+                  >
+                    {t(lang, 'editHome')}
+                  </button>
+                </div>
+              ) : (
                 <button
                   type="button"
                   onClick={() => setSetHomeOpen(true)}
-                  aria-label={t(lang, 'editHome')}
-                  className="h-8 px-2 border-l border-[#E3E8EC] dark:border-[#3C4043] text-[11px] font-medium text-[#5E6368] dark:text-[#9AA0A6] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] transition-colors"
+                  className="h-8 px-2.5 rounded-full bg-white dark:bg-[#282A2D] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] text-[#1F1F1F] dark:text-[#E8EAED] text-[12px] font-medium gmap-shadow inline-flex items-center gap-1 whitespace-nowrap transition-colors shrink-0"
                 >
-                  {t(lang, 'editHome')}
+                  <Home className="w-3.5 h-3.5 text-[#007B83] dark:text-[#56C8D0]" aria-hidden="true" />
+                  {t(lang, 'setHomeButton')}
                 </button>
-              </div>
-            ) : (
+              )}
+
               <button
                 type="button"
-                onClick={() => setSetHomeOpen(true)}
+                onClick={() => handleRequestGps(true, false)}
+                disabled={gpsBusy}
                 className="h-8 px-2.5 rounded-full bg-white dark:bg-[#282A2D] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] text-[#1F1F1F] dark:text-[#E8EAED] text-[12px] font-medium gmap-shadow inline-flex items-center gap-1 whitespace-nowrap transition-colors shrink-0"
               >
-                <Home className="w-3.5 h-3.5 text-[#007B83] dark:text-[#56C8D0]" aria-hidden="true" />
-                {t(lang, 'setHomeButton')}
+                <LocateFixed
+                  className={`w-3.5 h-3.5 text-[#007B83] dark:text-[#56C8D0] ${gpsBusy ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                {userGps ? t(lang, 'currentLocationActive') : t(lang, 'showCurrentLocation')}
+              </button>
+
+              {(
+                [
+                  { id: 'hospital', label: t(lang, 'nearbyHospitals'), Icon: Stethoscope },
+                  { id: 'pharmacy', label: t(lang, 'nearbyPharmacies'), Icon: Pill },
+                  { id: 'atm', label: t(lang, 'nearbyAtms'), Icon: Banknote },
+                  { id: 'food', label: t(lang, 'nearbyFood'), Icon: Utensils },
+                  { id: 'transit', label: t(lang, 'nearbyTransit'), Icon: TrainFront },
+                  { id: 'police', label: t(lang, 'filterPolice'), Icon: Shield },
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const active = nearbyCategory === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => handleOpenNearbyCategory(id)}
+                    aria-pressed={active}
+                    className={`h-8 px-2.5 rounded-full text-[12px] font-medium gmap-shadow inline-flex items-center gap-1 whitespace-nowrap transition-colors shrink-0 ${
+                      active
+                        ? 'bg-[#D3F0F4] dark:bg-[#007B83]/85 text-[#004F54] dark:text-white'
+                        : 'bg-white dark:bg-[#282A2D] text-[#1F1F1F] dark:text-[#E8EAED] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B]'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Desktop Top-Right Floating Utility Cluster (Offline OSM Toggle + Persistent SOS + Account Avatar) */}
+          <div className="hidden md:flex absolute top-3 right-3 z-[430] items-center gap-2">
+            {Boolean(GOOGLE_MAPS_API_KEY) && !gmpQuotaExceeded && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPreferOfflineOsm((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      setSelectedPlace((sp) => (sp?.id.startsWith('gplace-') ? null : sp));
+                    }
+                    return next;
+                  });
+                }}
+                aria-pressed={preferOfflineOsm}
+                title={
+                  preferOfflineOsm
+                    ? 'Switch back to Live Map'
+                    : 'Switch to isolated Offline / OpenStreetMap mode'
+                }
+                data-testid="map-engine-toggle-btn"
+                className="h-9 px-3 rounded-full bg-white dark:bg-[#282A2D] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] text-[#1F1F1F] dark:text-[#E8EAED] font-medium text-xs inline-flex items-center gap-1.5 gmap-shadow transition-colors whitespace-nowrap"
+              >
+                <MapIcon className="w-3.5 h-3.5 text-[#007B83] dark:text-[#56C8D0]" aria-hidden="true" />
+                <span>{preferOfflineOsm ? 'Live Map' : 'OSM Offline'}</span>
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => handleRequestGps(true, false)}
-              disabled={gpsBusy}
-              className="h-8 px-2.5 rounded-full bg-white dark:bg-[#282A2D] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] text-[#1F1F1F] dark:text-[#E8EAED] text-[12px] font-medium gmap-shadow inline-flex items-center gap-1 whitespace-nowrap transition-colors shrink-0"
-            >
-              <LocateFixed
-                className={`w-3.5 h-3.5 text-[#007B83] dark:text-[#56C8D0] ${gpsBusy ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              {userGps ? t(lang, 'currentLocationActive') : t(lang, 'showCurrentLocation')}
-            </button>
-
-            {(
-              [
-                { id: 'hospital', label: t(lang, 'nearbyHospitals'), Icon: Stethoscope },
-                { id: 'pharmacy', label: t(lang, 'nearbyPharmacies'), Icon: Pill },
-                { id: 'atm', label: t(lang, 'nearbyAtms'), Icon: Banknote },
-                { id: 'food', label: t(lang, 'nearbyFood'), Icon: Utensils },
-                { id: 'transit', label: t(lang, 'nearbyTransit'), Icon: TrainFront },
-                { id: 'police', label: t(lang, 'filterPolice'), Icon: Shield },
-              ] as const
-            ).map(({ id, label, Icon }) => {
-              const active = nearbyCategory === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => handleOpenNearbyCategory(id)}
-                  aria-pressed={active}
-                  className={`h-8 px-2.5 rounded-full text-[12px] font-medium gmap-shadow inline-flex items-center gap-1 whitespace-nowrap transition-colors shrink-0 ${
-                    active
-                      ? 'bg-[#D3F0F4] dark:bg-[#007B83]/85 text-[#004F54] dark:text-white'
-                      : 'bg-white dark:bg-[#282A2D] text-[#1F1F1F] dark:text-[#E8EAED] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B]'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Desktop Top-Right Floating Utility Cluster (Persistent SOS + Account Avatar) */}
-          <div className="hidden md:flex absolute top-3 right-3 z-[430] items-center gap-2">
             <button
               type="button"
               onClick={() => setSosOpen(true)}
@@ -1240,40 +1523,44 @@ export default function App() {
           {/* Mobile-only Floating Search Pill & Draggable Bottom Sheet / Nearby / Place Details */}
           {!isDesktop && (
             <>
-              <LocationSearchBar
-                lang={lang}
-                origin={origin}
-                destination={destination}
-                homePlace={homePlace}
-                userGps={userGps}
-                savedPlaces={savedPlaces}
-                activeNearbyCategory={nearbyCategory}
-                onChangeOrigin={(loc) => {
-                  setOrigin(loc);
-                  setSelectedPlace(null);
-                  setNearbyCategory(null);
-                  setNearbyAnchor(null);
-                }}
-                onChangeDestination={(loc) => {
-                  setDestination(loc);
-                  setSelectedPlace(null);
-                  setNearbyCategory(null);
-                  setNearbyAnchor(null);
-                }}
-                onSwap={handleSwapEnds}
-                onUseCurrentLocation={() => handleRequestGps(true, false)}
-                onOpenSetHome={() => setSetHomeOpen(true)}
-                onGoHome={() => {
-                  if (homePlace) handleNavigateHome(homePlace);
-                  else setSetHomeOpen(true);
-                }}
-                onQuickSaveHome={(place) => void handleSaveHome(place)}
-                onOpenContribute={() => setActiveTab('contribute')}
-                onOpenNearbyCategory={handleOpenNearbyCategory}
-                onInspectPlace={handleInspectPlace}
-                onOpenSos={() => setSosOpen(true)}
-                gpsBusy={gpsBusy}
-              />
+              {!liveWalkHudActive && (
+                <LocationSearchBar
+                  lang={lang}
+                  origin={origin}
+                  destination={destination}
+                  homePlace={homePlace}
+                  userGps={userGps}
+                  savedPlaces={savedPlaces}
+                  activeNearbyCategory={nearbyCategory}
+                  onChangeOrigin={(loc) => {
+                    setOrigin(loc);
+                    setSelectedPlace(null);
+                    setNearbyCategory(null);
+                    setNearbyAnchor(null);
+                  }}
+                  onChangeDestination={(loc) => {
+                    setDestination(loc);
+                    setSelectedPlace(null);
+                    setNearbyCategory(null);
+                    setNearbyAnchor(null);
+                  }}
+                  onSwap={handleSwapEnds}
+                  onUseCurrentLocation={() => handleRequestGps(true, false)}
+                  onOpenSetHome={() => setSetHomeOpen(true)}
+                  onGoHome={() => {
+                    if (homePlace) handleNavigateHome(homePlace);
+                    else setSetHomeOpen(true);
+                  }}
+                  onQuickSaveHome={(place) => void handleSaveHome(place)}
+                  onOpenContribute={() => setActiveTab('contribute')}
+                  onOpenNearbyCategory={handleOpenNearbyCategory}
+                  onInspectPlace={handleInspectPlace}
+                  onOpenSos={() => setSosOpen(true)}
+                  onOpenAskMaps={handleOpenAskMapsGlobal}
+                  googleMapsActive={useGoogleMaps}
+                  gpsBusy={gpsBusy}
+                />
+              )}
 
               {selectedPlace ? (
                 <div className="md:hidden absolute left-0 right-0 bottom-0 z-[450] max-h-[60dvh] h-[54dvh] rounded-t-[26px] overflow-hidden border-t border-[#DADCE0] dark:border-[#3C4043] gmap-shadow-lg bg-white dark:bg-[#1F2022]">
@@ -1288,6 +1575,8 @@ export default function App() {
                     onSetAsStart={handleSetPlaceAsStart}
                     onSavePlace={handleAddSavedPlace}
                     onRemoveSavedPlace={handleDeleteSavedPlace}
+                    onAskPlace={handleOpenAskMapsPlace}
+                    onOpenStreetView={(target) => setStreetViewTarget(target)}
                   />
                 </div>
               ) : nearbyCategory ? (
@@ -1306,30 +1595,29 @@ export default function App() {
                     }}
                   />
                 </div>
-              ) : (
+              ) : !liveWalkHudActive ? (
                 <RouteBottomSheet
                   lang={lang}
-                  routes={routes}
+                  originLabel={origin.label}
+                  destinationLabel={destination.label}
+                  routes={displayedRoutes}
                   selectedChoice={selectedChoice}
                   preferStepFree={preferStepFree}
                   onSelectChoice={setSelectedChoice}
                   onTogglePreferStepFree={() => setPreferStepFree((p) => !p)}
                   onShareRoute={handleShareActiveRoute}
                   weather={weather}
-                  loading={routeLoading}
-                  error={routeError}
-                  fromOfflineCache={fromOfflineCache}
-                  onStartLiveJourney={(route) => {
-                    setSelectedChoice(route.choiceKey);
-                    setJourneysSubTab('live');
-                    setActiveTab('journeys');
-                  }}
+                  loading={effectiveRouteLoading}
+                  error={effectiveRouteError}
+                  fromOfflineCache={!useGoogleMaps && fromOfflineCache}
+                  onStartLiveJourney={handleLaunchLiveWalk}
                   onBookRide={() => {
                     setJourneysSubTab('ride');
                     setActiveTab('journeys');
                   }}
+                  onOpenStreetView={(target) => setStreetViewTarget(target)}
                 />
-              )}
+              ) : null}
             </>
           )}
         </div>
@@ -1438,6 +1726,26 @@ export default function App() {
         </Suspense>
       )}
 
+      {/* Ask Maps Conversational Late-Night Assistant Drawer */}
+      <AskMapsDrawer
+        open={askMapsOpen}
+        lang={lang}
+        referencePosition={userGps ?? mapCenter}
+        referenceLabel={destination.label}
+        placeContext={askMapsPlaceContext}
+        onClose={() => setAskMapsOpen(false)}
+      />
+
+      {/* Interactive 360 Street View Look-Ahead Modal */}
+      <StreetViewModal
+        open={Boolean(streetViewTarget)}
+        target={streetViewTarget}
+        googleMapsActive={useGoogleMaps}
+        routeSteps={activeRoute?.steps ?? []}
+        onSelectStepIndex={handleSelectStreetViewStep}
+        onClose={() => setStreetViewTarget(null)}
+      />
+
       {/* Persistent Emergency Assistance Modal */}
       {sosOpen && (
         <Suspense fallback={null}>
@@ -1452,6 +1760,22 @@ export default function App() {
           />
         </Suspense>
       )}
+      </div>
     </div>
   );
+
+  if (useGoogleMaps) {
+    return (
+      <APIProvider
+        apiKey={GOOGLE_MAPS_API_KEY}
+        language={lang === 'ta' ? 'ta' : 'en'}
+        region="IN"
+        libraries={['places', 'routes', 'marker', 'streetView']}
+      >
+        {appShell}
+      </APIProvider>
+    );
+  }
+
+  return appShell;
 }

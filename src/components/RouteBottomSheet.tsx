@@ -8,6 +8,7 @@ import {
   ChevronUp,
   CloudRain,
   Database,
+  Eye,
   Footprints,
   Lightbulb,
   Navigation,
@@ -20,6 +21,7 @@ import type {
   CommuterRouteRecommendation,
   WeatherAdvisory,
 } from '../domain/commuterRouting';
+import { computeBearingDegrees, resolveStepCoordinate } from '../domain/liveWalkGuidance';
 import { t, type Lang } from '../i18n/translations';
 import {
   formatLocalizedDuration,
@@ -31,9 +33,13 @@ import {
   getLocalizedSupportCountsLine,
   getLocalizedWhyRecommended,
 } from '../i18n/routeLocalization';
+import { CorridorSafetyContextCard } from './CorridorSafetyContextCard';
+import type { StreetViewTarget } from './StreetViewModal';
 
 interface RouteBottomSheetProps {
   lang: Lang;
+  originLabel?: string;
+  destinationLabel?: string;
   routes: CommuterRouteRecommendation[];
   selectedChoice: CommuterRouteChoice;
   preferStepFree: boolean;
@@ -46,6 +52,7 @@ interface RouteBottomSheetProps {
   fromOfflineCache?: boolean;
   onStartLiveJourney: (route: CommuterRouteRecommendation) => void;
   onBookRide: () => void;
+  onOpenStreetView?: (target: StreetViewTarget) => void;
 }
 
 type SheetLevel = 'collapsed' | 'half' | 'expanded';
@@ -58,6 +65,8 @@ function formatDist(metres: string): string {
 
 export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
   lang,
+  originLabel = 'Start',
+  destinationLabel = 'Destination',
   routes,
   selectedChoice,
   preferStepFree,
@@ -70,6 +79,7 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
   fromOfflineCache = false,
   onStartLiveJourney,
   onBookRide,
+  onOpenStreetView,
 }) => {
   const [sheetLevel, setSheetLevel] = useState<SheetLevel>('half');
   const [showSources, setShowSources] = useState(false);
@@ -341,6 +351,18 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
                     </ul>
                   </div>
 
+                  {activeRoute.geometry.length > 0 && (
+                    <CorridorSafetyContextCard
+                      lang={lang}
+                      originLabel={originLabel}
+                      destinationLabel={destinationLabel}
+                      midpoint={
+                        activeRoute.geometry[Math.floor(activeRoute.geometry.length / 2)] ??
+                        activeRoute.geometry[0]
+                      }
+                    />
+                  )}
+
                   {activeRoute.steps.length > 0 && (
                     <div className="space-y-2 pt-2 border-t border-[#E3E8EC] dark:border-[#3C4043]">
                       <div className="flex items-center gap-1.5 text-xs font-semibold text-[#5E6368] dark:text-[#9AA0A6]">
@@ -348,26 +370,55 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
                         {t(lang, 'turnByTurn')}
                       </div>
                       <ol className="space-y-2">
-                        {activeRoute.steps.slice(0, 14).map((step, i) => (
-                          <li key={i} className="flex items-start gap-2 text-xs">
-                            <span className="text-[#5E6368] dark:text-[#9AA0A6] tabular-nums font-semibold w-4 shrink-0">
-                              {i + 1}.
-                            </span>
-                            <div>
-                              <div className="font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
-                                {step.instruction}
-                              </div>
-                              <div className="text-[11px] text-[#5E6368] dark:text-[#9AA0A6] tabular-nums">
-                                {formatDist(step.distanceMetres)}
-                              </div>
-                              {step.barrierWarning && (
-                                <div className="text-[11px] font-medium text-[#B06000] dark:text-[#FDD663]">
-                                  {step.barrierWarning}
+                        {activeRoute.steps.slice(0, 14).map((step, i) => {
+                          const stepPos = resolveStepCoordinate(
+                            activeRoute.steps,
+                            i,
+                            activeRoute.geometry,
+                          );
+                          const stepHeading =
+                            step.startLocation && stepPos
+                              ? computeBearingDegrees(step.startLocation, stepPos)
+                              : 0;
+                          return (
+                            <li key={i} className="flex items-start gap-2 text-xs">
+                              <span className="text-[#5E6368] dark:text-[#9AA0A6] tabular-nums font-semibold w-4 shrink-0">
+                                {i + 1}.
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
+                                  {step.instruction}
                                 </div>
+                                <div className="text-[11px] text-[#5E6368] dark:text-[#9AA0A6] tabular-nums">
+                                  {formatDist(step.distanceMetres)}
+                                </div>
+                                {step.barrierWarning && (
+                                  <div className="text-[11px] font-medium text-[#B06000] dark:text-[#FDD663]">
+                                    {step.barrierWarning}
+                                  </div>
+                                )}
+                              </div>
+                              {onOpenStreetView && stepPos && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenStreetView({
+                                      position: stepPos,
+                                      title: `Step ${i + 1}: ${step.instruction}`,
+                                      subtitle: step.roadName,
+                                      heading: stepHeading,
+                                      stepIndex: i,
+                                    })
+                                  }
+                                  aria-label={`Preview step ${i + 1} in Street View`}
+                                  className="w-7 h-7 rounded-full hover:bg-[#D3F0F4] text-[#007B83] dark:text-[#56C8D0] flex items-center justify-center shrink-0"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
                               )}
-                            </div>
-                          </li>
-                        ))}
+                            </li>
+                          );
+                        })}
                       </ol>
                     </div>
                   )}

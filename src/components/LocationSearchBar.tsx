@@ -15,6 +15,7 @@ import {
   PlusCircle,
   Search,
   Shield,
+  Sparkles,
   Stethoscope,
   TrainFront,
   Utensils,
@@ -29,6 +30,7 @@ import {
 import type { SavedPlaceDoc } from '../lib/firestoreService';
 import type { LatLng } from '../domain/types';
 import { t, type Lang } from '../i18n/translations';
+import { GooglePlacesSuggestionsList } from './GooglePlacesSuggestionsList';
 
 export interface SelectedLocation {
   label: string;
@@ -66,6 +68,8 @@ interface LocationSearchBarProps {
   onOpenNearbyCategory?: (category: NearbyExplorerCategory) => void;
   onInspectPlace?: (place: UnifiedPlaceResult) => void;
   onOpenSos?: () => void;
+  onOpenAskMaps?: () => void;
+  googleMapsActive?: boolean;
   gpsBusy?: boolean;
 }
 
@@ -99,6 +103,8 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
   onOpenNearbyCategory,
   onInspectPlace,
   onOpenSos,
+  onOpenAskMaps,
+  googleMapsActive = false,
   gpsBusy = false,
 }) => {
   const [expanded, setExpanded] = useState(false);
@@ -457,6 +463,25 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
 
         {activeField && (
           <div className="border-t border-[#E3E8EC] dark:border-[#3C4043] max-h-64 overflow-y-auto divide-y divide-[#F2F5F7] dark:divide-[#3C4043]">
+            {googleMapsActive && queryDirty && queryText.trim().length >= 2 && (
+              <GooglePlacesSuggestionsList
+                query={queryText}
+                biasCenter={userGps ?? origin.position}
+                language={lang}
+                onSelectResolvedPlace={handleSelectPlace}
+                onInspectResolvedPlace={
+                  onInspectPlace
+                    ? (resolved) => {
+                        setActiveField(null);
+                        setQueryText('');
+                        setQueryDirty(false);
+                        setExpanded(false);
+                        onInspectPlace(resolved);
+                      }
+                    : undefined
+                }
+              />
+            )}
             {loading && results.length === 0 && (
               <div className="px-4 py-3 text-xs text-[#5E6368] dark:text-[#9AA0A6]">
                 Searching Chennai transit stops &amp; OpenStreetMap...
@@ -546,6 +571,17 @@ export const LocationSearchBar: React.FC<LocationSearchBarProps> = ({
       {/* Horizontal Google Maps White Action & Nearby Category Chips */}
       {!activeField && (
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+          {onOpenAskMaps && (
+            <button
+              type="button"
+              onClick={onOpenAskMaps}
+              data-testid="mobile-ask-maps-chip"
+              className="h-8 px-3 rounded-full bg-white dark:bg-[#282A2D] border border-[#007B83]/45 dark:border-[#56C8D0]/50 text-[#1F1F1F] dark:text-[#E8EAED] text-xs font-semibold gmap-shadow inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#007B83] dark:text-[#56C8D0]" aria-hidden="true" />
+              <span>Ask Maps</span>
+            </button>
+          )}
           {homePlace ? (
             <div className="inline-flex items-center rounded-full bg-white dark:bg-[#282A2D] gmap-shadow overflow-hidden shrink-0">
               <button

@@ -5,6 +5,10 @@ import type {
   PickupValidationResult,
   WeatherAdvisory,
 } from '../domain/commuterRouting';
+import type {
+  GroundedMapPlaceLink,
+  GroundedReviewSnippet,
+} from '../domain/liveWalkGuidance';
 import type { LatLng } from '../domain/types';
 
 export type NearbyExplorerCategory =
@@ -19,12 +23,16 @@ export type NearbyExplorerCategory =
 
 export interface UnifiedPlaceResult {
   id: string;
+  placeId?: string;
   name: string;
   tamilName?: string;
   subtitle: string;
   address?: string;
   phone?: string;
   openHours?: string;
+  rating?: number;
+  userRatingCount?: number;
+  googleMapsUri?: string;
   stepFreeEntry?: boolean | null;
   accessibilityNote?: string;
   distanceMetres?: string;
@@ -45,6 +53,34 @@ export interface UnifiedPlaceResult {
   lat: number;
   lng: number;
   provenance: DataProvenance;
+}
+
+export interface AskMapsResult {
+  answerMarkdown: string;
+  places: GroundedMapPlaceLink[];
+  reviewSnippets: GroundedReviewSnippet[];
+  verifiedAtUtc: string;
+  groundedWithGoogleMaps: true;
+}
+
+export type LiveOpenStatusBadge = 'open_24h' | 'open_now' | 'closed' | 'verify_on_site';
+
+export interface LiveOpenStatusResult {
+  statusBadge: LiveOpenStatusBadge;
+  statusSummary: string;
+  answerMarkdown: string;
+  places: GroundedMapPlaceLink[];
+  reviewSnippets: GroundedReviewSnippet[];
+  verifiedAtUtc: string;
+  groundedWithGoogleMaps: true;
+}
+
+export interface CorridorContextResult {
+  summaryMarkdown: string;
+  places: GroundedMapPlaceLink[];
+  reviewSnippets: GroundedReviewSnippet[];
+  verifiedAtUtc: string;
+  groundedWithGoogleMaps: true;
 }
 
 export interface OsmRouteResponse {
@@ -373,5 +409,59 @@ export const commuterApi = {
     } catch {
       return { buildings: [], source: '' };
     }
+  },
+
+  async askMaps(input: {
+    question: string;
+    position: LatLng;
+    lang: 'en' | 'ta';
+    placeContext?: { name: string; address?: string };
+  }): Promise<AskMapsResult> {
+    const res = await fetch('/api/v1/ask-maps', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new Error(errData.message || 'Ask Maps is temporarily unavailable.');
+    }
+    return (await res.json()) as AskMapsResult;
+  },
+
+  async checkSafeSpotOpenStatus(input: {
+    name: string;
+    address?: string;
+    position: LatLng;
+    lang: 'en' | 'ta';
+  }): Promise<LiveOpenStatusResult> {
+    const res = await fetch('/api/v1/maps-grounding/open-status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new Error(errData.message || 'Unable to verify live open-now status.');
+    }
+    return (await res.json()) as LiveOpenStatusResult;
+  },
+
+  async fetchCorridorContext(input: {
+    originLabel: string;
+    destinationLabel: string;
+    midpoint: LatLng;
+    lang: 'en' | 'ta';
+  }): Promise<CorridorContextResult> {
+    const res = await fetch('/api/v1/maps-grounding/corridor-context', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new Error(errData.message || 'Unable to fetch live corridor context.');
+    }
+    return (await res.json()) as CorridorContextResult;
   },
 };

@@ -9,22 +9,33 @@ import {
   Clock,
   Copy,
   Database,
+  ExternalLink,
+  Eye,
   Home,
+  Loader2,
   MapPin,
   Navigation,
   Phone,
+  RefreshCw,
   Share2,
+  Sparkles,
   Star,
   X,
 } from 'lucide-react';
 import { haversineMetres } from '../domain/commuterRouting';
+import { isSafeHttpUri } from '../domain/liveWalkGuidance';
 import { buildPlaceShareUrl } from '../domain/shareLinks';
 import type { LatLng } from '../domain/types';
 import { t, type Lang } from '../i18n/translations';
 import { copyTextWithFallback } from '../lib/clipboard';
-import type { UnifiedPlaceResult } from '../lib/commuterApi';
+import {
+  commuterApi,
+  type LiveOpenStatusResult,
+  type UnifiedPlaceResult,
+} from '../lib/commuterApi';
 import { formatUserFacingError } from '../lib/firebase';
 import type { SavedPlaceCategory, SavedPlaceDoc } from '../lib/firestoreService';
+import type { StreetViewTarget } from './StreetViewModal';
 
 interface PlaceDetailsCardProps {
   lang: Lang;
@@ -42,6 +53,8 @@ interface PlaceDetailsCardProps {
     lng: number;
   }) => Promise<void> | void;
   onRemoveSavedPlace: (id: string) => Promise<void> | void;
+  onAskPlace?: (ctx: { name: string; address?: string; position: LatLng }) => void;
+  onOpenStreetView?: (target: StreetViewTarget) => void;
 }
 
 function formatCategoryLabel(category: UnifiedPlaceResult['category'], lang: Lang): string {
@@ -72,6 +85,8 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
   onSetAsStart,
   onSavePlace,
   onRemoveSavedPlace,
+  onAskPlace,
+  onOpenStreetView,
 }) => {
   const [shareStatus, setShareStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [sharedUrl, setSharedUrl] = useState<string | null>(null);
@@ -79,6 +94,9 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
   const [savePickerOpen, setSavePickerOpen] = useState(false);
   const [saveBusy, setSaveBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [liveStatus, setLiveStatus] = useState<LiveOpenStatusResult | null>(null);
+  const [liveStatusBusy, setLiveStatusBusy] = useState(false);
+  const [liveStatusError, setLiveStatusError] = useState<string | null>(null);
   const timersRef = useRef<number[]>([]);
 
   useEffect(() => {
@@ -180,6 +198,43 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
     }
   };
 
+  const handleCheckLiveOpenStatus = async () => {
+    if (liveStatusBusy) return;
+    setLiveStatusBusy(true);
+    setLiveStatusError(null);
+    try {
+      const res = await commuterApi.checkSafeSpotOpenStatus({
+        name: place.name,
+        address: displayAddress,
+        position: { lat: place.lat, lng: place.lng },
+        lang,
+      });
+      setLiveStatus(res);
+    } catch (err) {
+      setLiveStatusError(
+        err instanceof Error ? err.message : 'Unable to verify live open-now status right now.',
+      );
+    } finally {
+      setLiveStatusBusy(false);
+    }
+  };
+
+  const liveBadgeStyle =
+    liveStatus?.statusBadge === 'open_24h' || liveStatus?.statusBadge === 'open_now'
+      ? 'bg-[#E6F4EA] dark:bg-[#146C2E]/25 text-[#146C2E] dark:text-[#6DD58C]'
+      : liveStatus?.statusBadge === 'closed'
+        ? 'bg-[#FCE8E6] dark:bg-[#D93025]/25 text-[#C5221F] dark:text-[#F28B82]'
+        : 'bg-[#FEF7E0] dark:bg-[#F9AB00]/20 text-[#B06000] dark:text-[#FDD663]';
+
+  const liveBadgeLabel =
+    liveStatus?.statusBadge === 'open_24h'
+      ? 'Open 24 Hours'
+      : liveStatus?.statusBadge === 'open_now'
+        ? 'Open Now'
+        : liveStatus?.statusBadge === 'closed'
+          ? 'Likely Closed Now'
+          : 'Verify Hours On Site';
+
   return (
     <div
       data-testid="place-details-card"
@@ -242,6 +297,19 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
             {place.tamilName && lang === 'en' && (
               <div className="text-xs text-[#5E6368] dark:text-[#9AA0A6]">{place.tamilName}</div>
             )}
+            {typeof place.rating === 'number' && Number.isFinite(place.rating) && (
+              <div className="flex items-center gap-1.5 text-xs pt-0.5">
+                <span className="font-semibold text-[#1F1F1F] dark:text-[#E8EAED] tabular-nums">
+                  {place.rating.toFixed(1)}
+                </span>
+                <Star className="w-3.5 h-3.5 fill-[#FBBC04] text-[#FBBC04]" aria-hidden="true" />
+                {typeof place.userRatingCount === 'number' && (
+                  <span className="text-[#5E6368] dark:text-[#9AA0A6] tabular-nums">
+                    ({place.userRatingCount.toLocaleString()})
+                  </span>
+                )}
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#5E6368] dark:text-[#9AA0A6] pt-0.5">
               <span className="font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
                 {formatCategoryLabel(place.category, lang)}
@@ -255,6 +323,62 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
               <div className="text-xs font-semibold text-[#146C2E] dark:text-[#6DD58C] pt-0.5">
                 {place.openHours}
               </div>
+            )}
+          </div>
+
+          {/* Live Google Maps Open-Now Grounding Checker */}
+          <div className="rounded-2xl bg-[#EEF4FA] dark:bg-[#24323F] px-3.5 py-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Sparkles className="w-3.5 h-3.5 text-[#007B83] dark:text-[#56C8D0] shrink-0" aria-hidden="true" />
+                {liveStatus ? (
+                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${liveBadgeStyle}`}>
+                    {liveBadgeLabel}
+                  </span>
+                ) : (
+                  <span className="text-xs font-semibold text-[#1F1F1F] dark:text-[#E8EAED]">
+                    Live Open-Now Check
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCheckLiveOpenStatus()}
+                disabled={liveStatusBusy}
+                data-testid="check-live-open-status-btn"
+                className="h-7 px-2.5 rounded-full bg-white dark:bg-[#1F2022] border border-[#DDE5E8] dark:border-[#5F6368] hover:border-[#007B83] text-[11px] font-semibold text-[#004F54] dark:text-[#8CE0E5] inline-flex items-center gap-1 shrink-0 transition-colors disabled:opacity-50"
+              >
+                {liveStatusBusy ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3 h-3" />
+                )}
+                <span>{liveStatus ? 'Refresh' : 'Check Live'}</span>
+              </button>
+            </div>
+            {liveStatus && (
+              <div className="space-y-1.5 text-xs text-[#1F1F1F] dark:text-[#D9E7F5] leading-relaxed">
+                <p>{liveStatus.statusSummary}</p>
+                {liveStatus.places.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {liveStatus.places.slice(0, 3).map((src) => (
+                      <a
+                        key={src.uri}
+                        href={src.uri}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#007B83] dark:text-[#8CE0E5] hover:underline"
+                      >
+                        <span>{src.title}</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {liveStatusError && (
+              <div className="text-[11.5px] text-[#C5221F] dark:text-[#F28B82]">{liveStatusError}</div>
             )}
           </div>
 
@@ -277,6 +401,42 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
               <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{t(lang, 'startHereAction')}</span>
             </button>
+
+            {onAskPlace && (
+              <button
+                type="button"
+                onClick={() =>
+                  onAskPlace({
+                    name: place.name,
+                    address: displayAddress,
+                    position: { lat: place.lat, lng: place.lng },
+                  })
+                }
+                data-testid="place-ask-btn"
+                className="h-10 px-4 rounded-full bg-[#D3F0F4] hover:bg-[#C2E8EE] dark:bg-[#1E3B3F] dark:hover:bg-[#274B50] text-[#004F54] dark:text-[#8CE0E5] font-semibold text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{lang === 'ta' ? 'கேளுங்கள்' : 'Ask'}</span>
+              </button>
+            )}
+
+            {onOpenStreetView && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenStreetView({
+                    position: { lat: place.lat, lng: place.lng },
+                    title: displayName,
+                    subtitle: displayAddress,
+                  })
+                }
+                data-testid="place-streetview-btn"
+                className="h-10 px-4 rounded-full bg-[#D3F0F4] hover:bg-[#C2E8EE] dark:bg-[#1E3B3F] dark:hover:bg-[#274B50] text-[#004F54] dark:text-[#8CE0E5] font-semibold text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Street View</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -468,6 +628,17 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
               <div className="tabular-nums opacity-80">
                 {place.lat.toFixed(5)}, {place.lng.toFixed(5)}
               </div>
+              {isSafeHttpUri(place.googleMapsUri) && (
+                <a
+                  href={place.googleMapsUri}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 pt-1 font-semibold text-[#007B83] dark:text-[#56C8D0] hover:underline"
+                >
+                  <span>Open in Maps</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
             </div>
           </div>
         </div>

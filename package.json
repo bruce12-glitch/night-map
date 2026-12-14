@@ -11,7 +11,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "lint:rules": "eslint firestore.rules",
-    "test": "tsx --test src/domain/commuterRouting.test.ts src/domain/mapLayers.test.ts src/domain/providers.test.ts src/domain/routing.test.ts src/domain/safety.test.ts src/server/store.test.ts integration/transit.test.ts",
+    "test": "tsx --test src/domain/commuterRouting.test.ts src/domain/liveWalkGuidance.test.ts src/domain/mapLayers.test.ts src/domain/providers.test.ts src/domain/routing.test.ts src/domain/safety.test.ts src/server/store.test.ts integration/transit.test.ts",
     "transit:build": "node integration/build-transit.mjs"
   },
   "dependencies": {

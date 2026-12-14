@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  Eye,
   MapPin,
   Navigation,
   Radio,
@@ -18,6 +19,7 @@ import {
   type PickupValidationResult,
   type ValidatedPickupCandidate,
 } from '../domain/commuterRouting';
+import { computeBearingDegrees, resolveStepCoordinate } from '../domain/liveWalkGuidance';
 import { buildProviderHandoff } from '../domain/providers';
 import type { LatLng } from '../domain/types';
 import { copyTextWithFallback } from '../lib/clipboard';
@@ -32,6 +34,7 @@ import {
 } from '../lib/firestoreService';
 import { t, type Lang } from '../i18n/translations';
 import type { SelectedLocation } from './LocationSearchBar';
+import type { StreetViewTarget } from './StreetViewModal';
 
 interface JourneysViewProps {
   lang: Lang;
@@ -43,6 +46,8 @@ interface JourneysViewProps {
   userGps: LatLng | null;
   onUpdateUserGps: (pos: LatLng) => void;
   onOpenEmergency: () => void;
+  onLaunchLiveWalkHud?: () => void;
+  onOpenStreetView?: (target: StreetViewTarget) => void;
 }
 
 const UBER_CLIENT_ID = (import.meta.env.VITE_UBER_CLIENT_ID as string | undefined)?.trim();
@@ -66,6 +71,8 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
   userGps,
   onUpdateUserGps,
   onOpenEmergency,
+  onLaunchLiveWalkHud,
+  onOpenStreetView,
 }) => {
   const [subTab, setSubTab] = useState<'live' | 'ride'>(initialSubTab);
 
@@ -306,7 +313,7 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
     e.preventDefault();
     setRatingError(null);
     if (!user?.emailVerified) {
-      setRatingError('Sign in with a verified Google account to submit a street rating.');
+      setRatingError('Sign in with a verified account to submit a street rating.');
       return;
     }
     setRatingBusy(true);
@@ -542,6 +549,42 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
                   </button>
                 </>
               )}
+
+              {onLaunchLiveWalkHud && activeRoute && (
+                <button
+                  type="button"
+                  onClick={onLaunchLiveWalkHud}
+                  className="h-10 px-4 rounded-full bg-[#D3F0F4] hover:bg-[#C2E8EE] dark:bg-[#1E3B3F] dark:hover:bg-[#264C51] text-[#004F54] dark:text-[#8CE0E5] font-medium text-[12px] flex items-center gap-1.5 transition-colors"
+                >
+                  <Navigation className="w-3.5 h-3.5" />
+                  <span>Open Map HUD</span>
+                </button>
+              )}
+
+              {onOpenStreetView && activeRoute && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstPos =
+                      resolveStepCoordinate(activeRoute.steps, 0, activeRoute.geometry) ??
+                      destination.position;
+                    const heading = computeBearingDegrees(origin.position, firstPos);
+                    onOpenStreetView({
+                      position: firstPos,
+                      title: activeRoute.steps[0]
+                        ? `Step 1: ${activeRoute.steps[0].instruction}`
+                        : `Preview toward ${destination.label}`,
+                      subtitle: activeRoute.steps[0]?.roadName ?? destination.label,
+                      heading,
+                      stepIndex: activeRoute.steps.length > 0 ? 0 : undefined,
+                    });
+                  }}
+                  className="h-10 px-4 rounded-full border border-[#DDE5E8] dark:border-[#5F6368] hover:bg-[#F2F5F7] dark:hover:bg-[#282A2D] text-[#1F1F1F] dark:text-[#E8EAED] font-medium text-[12px] flex items-center gap-1.5 transition-colors"
+                >
+                  <Eye className="w-3.5 h-3.5 text-[#007B83] dark:text-[#56C8D0]" />
+                  <span>Street View Turns</span>
+                </button>
+              )}
             </div>
           </section>
 
@@ -558,7 +601,7 @@ export const JourneysView: React.FC<JourneysViewProps> = ({
                 </p>
               ) : !user?.emailVerified ? (
                 <p className="text-[12px] text-[#5E6368] dark:text-[#9AA0A6]">
-                  Sign in with a verified Google account on the Profile tab to submit post-walk street condition notes.
+                  Sign in with a verified account on the Profile tab to submit post-walk street condition notes.
                 </p>
               ) : (
                 <>

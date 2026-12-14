@@ -13,6 +13,7 @@ import {
   ChevronUp,
   CloudRain,
   Database,
+  Eye,
   Footprints,
   Home,
   Info,
@@ -24,6 +25,7 @@ import {
   Search,
   Share2,
   Shield,
+  Sparkles,
   Star,
   Stethoscope,
   TrainFront,
@@ -37,6 +39,7 @@ import {
   type CommuterRouteRecommendation,
   type WeatherAdvisory,
 } from '../domain/commuterRouting';
+import { computeBearingDegrees, resolveStepCoordinate } from '../domain/liveWalkGuidance';
 import type { LatLng } from '../domain/types';
 import { t, type Lang } from '../i18n/translations';
 import {
@@ -51,7 +54,10 @@ import {
 } from '../i18n/routeLocalization';
 import { commuterApi, type UnifiedPlaceResult } from '../lib/commuterApi';
 import type { SavedPlaceDoc } from '../lib/firestoreService';
+import { CorridorSafetyContextCard } from './CorridorSafetyContextCard';
+import { GooglePlacesSuggestionsList } from './GooglePlacesSuggestionsList';
 import type { SelectedLocation } from './LocationSearchBar';
+import type { StreetViewTarget } from './StreetViewModal';
 
 type SearchCategoryFilter =
   | 'all'
@@ -91,6 +97,9 @@ interface ExploreDirectionsPanelProps {
   onOpenSetHome: () => void;
   onStartLiveJourney: (route: CommuterRouteRecommendation) => void;
   onBookRide: () => void;
+  googleMapsActive?: boolean;
+  onOpenAskMaps?: () => void;
+  onOpenStreetView?: (target: StreetViewTarget) => void;
 }
 
 function formatDist(metres: string): string {
@@ -133,6 +142,9 @@ export const ExploreDirectionsPanel: React.FC<ExploreDirectionsPanelProps> = ({
   onOpenSetHome,
   onStartLiveJourney,
   onBookRide,
+  googleMapsActive = false,
+  onOpenAskMaps,
+  onOpenStreetView,
 }) => {
   const [activeField, setActiveField] = useState<'origin' | 'destination' | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<SearchCategoryFilter>('all');
@@ -446,7 +458,18 @@ export const ExploreDirectionsPanel: React.FC<ExploreDirectionsPanelProps> = ({
         {/* Saved Places Quick-Access Strip & Step-free / Share Controls (when not searching) */}
         {!activeField && (
           <div className="mt-2.5 space-y-2">
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onOpenAskMaps && (
+                <button
+                  type="button"
+                  onClick={onOpenAskMaps}
+                  data-testid="desktop-ask-maps-chip"
+                  className="h-7 px-2.5 rounded-full border border-[#007B83]/45 bg-[#D3F0F4]/60 dark:bg-[#007B83]/25 hover:bg-[#D3F0F4] text-[11.5px] font-semibold text-[#004F54] dark:text-[#8CE0E5] inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Sparkles className="w-3 h-3 text-[#007B83] dark:text-[#56C8D0]" aria-hidden="true" />
+                  <span>Ask Maps</span>
+                </button>
+              )}
               {!homePlace && (
                 <button
                   type="button"
@@ -541,6 +564,20 @@ export const ExploreDirectionsPanel: React.FC<ExploreDirectionsPanelProps> = ({
         {/* Autocomplete List (replaces route list while typing, exact Google Maps behavior) */}
         {activeField && (
           <div className="mt-2 -mx-4 border-t border-[#E3E8EC] dark:border-[#3C4043] max-h-[55vh] overflow-y-auto divide-y divide-[#F2F5F7] dark:divide-[#2D2F31]">
+            {googleMapsActive && queryDirty && queryText.trim().length >= 2 && (
+              <GooglePlacesSuggestionsList
+                query={queryText}
+                biasCenter={userGps ?? origin.position}
+                language={lang}
+                onSelectResolvedPlace={handleSelectPlace}
+                onInspectResolvedPlace={(resolved) => {
+                  setActiveField(null);
+                  setQueryText('');
+                  setQueryDirty(false);
+                  onInspectPlace(resolved);
+                }}
+              />
+            )}
             {searching && results.length === 0 && (
               <div className="px-4 py-3 text-xs text-[#5E6368] dark:text-[#9AA0A6]">
                 Searching Chennai transit stops &amp; OpenStreetMap...
@@ -835,6 +872,17 @@ export const ExploreDirectionsPanel: React.FC<ExploreDirectionsPanelProps> = ({
                         </div>
                       )}
 
+                      {/* Live Google Maps-Grounded Route Corridor Safety & Crowd Context */}
+                      <CorridorSafetyContextCard
+                        lang={lang}
+                        originLabel={origin.label}
+                        destinationLabel={destination.label}
+                        midpoint={
+                          route.geometry[Math.floor(route.geometry.length / 2)] ??
+                          destination.position
+                        }
+                      />
+
                       {/* Turn-by-Turn Walking Steps Disclosure */}
                       {route.steps.length > 0 && (
                         <div className="pt-1 border-t border-[#E3E8EC] dark:border-[#3C4043]">
@@ -853,31 +901,57 @@ export const ExploreDirectionsPanel: React.FC<ExploreDirectionsPanelProps> = ({
 
                           {showSteps && (
                             <ol className="mt-2 space-y-2.5 pl-1">
-                              {route.steps.slice(0, 18).map((step, i) => (
-                                <li key={i} className="flex items-start gap-2.5 text-xs">
-                                  <span className="w-5 h-5 rounded-full bg-white dark:bg-[#282A2D] border border-[#DDE5E8] dark:border-[#3C4043] text-[#5E6368] dark:text-[#9AA0A6] text-[10px] font-semibold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
-                                    {i + 1}
-                                  </span>
-                                  <div className="min-w-0 flex-1">
-                                    <div className="font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
-                                      {step.instruction}
-                                    </div>
-                                    <div className="text-[11px] text-[#5E6368] dark:text-[#9AA0A6] tabular-nums">
-                                      {formatDist(step.distanceMetres)} ·{' '}
-                                      {step.litStatus === 'documented_lit'
-                                        ? 'Documented lit'
-                                        : step.litStatus === 'unlit'
-                                          ? 'Unlit / narrow stretch'
-                                          : 'Lighting unverified'}
-                                    </div>
-                                    {step.barrierWarning && (
-                                      <div className="text-[11px] font-medium text-[#B06000] dark:text-[#FDD663] mt-0.5">
-                                        {step.barrierWarning}
+                              {route.steps.slice(0, 18).map((step, i) => {
+                                const stepPos = resolveStepCoordinate(route.steps, i, route.geometry);
+                                const stepHeading =
+                                  step.startLocation && stepPos
+                                    ? computeBearingDegrees(step.startLocation, stepPos)
+                                    : 0;
+                                return (
+                                  <li key={i} className="flex items-start gap-2.5 text-xs">
+                                    <span className="w-5 h-5 rounded-full bg-white dark:bg-[#282A2D] border border-[#DDE5E8] dark:border-[#3C4043] text-[#5E6368] dark:text-[#9AA0A6] text-[10px] font-semibold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                                      {i + 1}
+                                    </span>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
+                                        {step.instruction}
                                       </div>
+                                      <div className="text-[11px] text-[#5E6368] dark:text-[#9AA0A6] tabular-nums">
+                                        {formatDist(step.distanceMetres)} ·{' '}
+                                        {step.litStatus === 'documented_lit'
+                                          ? 'Documented lit'
+                                          : step.litStatus === 'unlit'
+                                            ? 'Unlit / narrow stretch'
+                                            : 'Lighting unverified'}
+                                      </div>
+                                      {step.barrierWarning && (
+                                        <div className="text-[11px] font-medium text-[#B06000] dark:text-[#FDD663] mt-0.5">
+                                          {step.barrierWarning}
+                                        </div>
+                                      )}
+                                    </div>
+                                    {onOpenStreetView && stepPos && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onOpenStreetView({
+                                            position: stepPos,
+                                            title: `Step ${i + 1}: ${step.instruction}`,
+                                            subtitle: step.roadName,
+                                            heading: stepHeading,
+                                            stepIndex: i,
+                                          })
+                                        }
+                                        aria-label={`Preview step ${i + 1} in Street View`}
+                                        title="Preview turn in Street View"
+                                        className="w-7 h-7 rounded-full hover:bg-[#D3F0F4] dark:hover:bg-[#007B83]/25 text-[#007B83] dark:text-[#56C8D0] flex items-center justify-center shrink-0 transition-colors"
+                                      >
+                                        <Eye className="w-3.5 h-3.5" />
+                                      </button>
                                     )}
-                                  </div>
-                                </li>
-                              ))}
+                                  </li>
+                                );
+                              })}
                             </ol>
                           )}
                         </div>

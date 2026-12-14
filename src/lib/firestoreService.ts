@@ -127,7 +127,7 @@ function clampStr(v: string, max: number): string {
 function requireVerifiedUid(actionLabel: string): string {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) {
-    throw new Error(`Sign in with a verified Google account to ${actionLabel}.`);
+    throw new Error(`Sign in with a verified account to ${actionLabel}.`);
   }
   return user.uid;
 }

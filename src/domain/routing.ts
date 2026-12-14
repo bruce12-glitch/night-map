@@ -265,7 +265,7 @@ export function evaluatePointCoverage(point: LatLng, snapshot: GraphSnapshot): C
     zoneId: null,
     zoneName: 'Outside Surveyed Corridors',
     boundarySummary:
-      'Selected location is outside surveyed night corridors. Select a nearby known landmark or use live Google Maps walking directions.',
+      'Selected location is outside surveyed night corridors. Select a nearby known landmark or use live walking directions.',
     nearestLandmarks: ranked.slice(0, 3).map(({ id, label, zoneName, distanceMetres }) => ({
       id,
       label,

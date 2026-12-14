@@ -84,6 +84,9 @@ export interface CommuterRouteStep {
   durationMinutes: number;
   litStatus: 'documented_lit' | 'unlit' | 'unknown';
   barrierWarning?: string;
+  startLocation?: LatLng;
+  endLocation?: LatLng;
+  maneuver?: string;
 }
 
 export interface CommuterRouteCandidate {

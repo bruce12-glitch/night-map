@@ -884,6 +884,7 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
     <div
       className="relative w-full h-full"
       data-testid="commuter-map-root"
+      data-map-engine="leaflet"
       data-zoom={String(currentZoom)}
       data-base-type={baseType}
       data-active-details={activeDetailsList}
