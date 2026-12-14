@@ -17,23 +17,17 @@ This document maps authentication boundaries, Firestore rules, backend APIs, ext
 | **Ride Handoffs** | `src/domain/providers.ts`, `src/components/RideHandoffView.tsx` | Allowlists `m.uber.com` and `book.olacabs.com` over HTTPS (`validateApprovedHttpsUrl`), gates Ola on `VITE_OLA_UTM_SOURCE`, keeps Rapido manual-copy only. |
 | **External News Grounding** | `src/server/geminiNews.ts`, `server.ts` (`/api/v1/news-safety`) | Server-side `@google/genai` call (`GEMINI_API_KEY`) with Google Search grounding; filters returned URLs via `isSafeHttpUrl` (`http:` / `https:`). |
 
-## Key Surfaces to Audit
+## Hardened Guardrails & Remaining Audit Surfaces
 
 1. **Firestore Rules vs. Client Code (`firestore.rules`, `src/lib/firebase.ts`, `src/lib/firestoreService.ts`)**
-   - Validate all 12 adversarial payloads listed in `security_spec.md`.
-   - Note that `firestore.rules` (`isAdmin()`) and `src/lib/firebase.ts` (`isBootstrappedModerator()`) include a hardcoded bootstrap admin email check alongside `/admins/{uid}`.
+   - Validate all 12 adversarial payloads listed in `security_spec.md` against the Firestore Emulator (`@firebase/rules-unit-testing`).
+   - Note that `firestore.rules` (`isAdmin()`) and `src/lib/firebase.ts` (`isBootstrappedModerator()`) include a hardcoded bootstrap admin email check alongside `/admins/{uid}` (remove before broad deployment).
 
-2. **Express Demo Auth & Ephemeral Signing Secret (`src/server/auth.ts`, `server.ts`)**
-   - `POST /api/v1/session` issues tokens from selectable `DEMO_PERSONAS` without credential verification; if `NIGHTWALK_SESSION_SECRET` is unset or `< 16` chars, `getSigningSecret()` falls back to `EPHEMERAL_FALLBACK_KEY`.
-
-3. **Express Guest Fallbacks & Unauthenticated Endpoints (`server.ts`, `src/server/store.ts`)**
-   - Unauthenticated calls to `/api/v1/trips/*`, `/api/v1/sos`, `/api/v1/ratings`, and `/api/v1/mishaps` fall back to `actorId = 'guest-traveler'`.
-   - `GET /api/v1/trips/mine` returns `store.getRecentSosEvents()` without filtering by authenticated `memberId`.
-   - `POST /api/v1/marketplace/dispatch` and `POST /api/v1/marketplace/responders` operate without authentication or responder confirmation.
-   - `POST /api/v1/news-safety` and `POST /api/v1/osm/route` / `GET /api/v1/nearby` are unauthenticated and unthrottled externally facing endpoints.
-
-4. **Public Notice Fallback (`src/server/store.ts`)**
-   - `PilotStore.reviewReport()` falls back to `report.note` when `input.noticeSummary` is omitted during `publish_notice`.
+2. **Express Rate Limiting, Auth Gates & Privacy (`server.ts`, `src/server/auth.ts`, `src/server/store.ts`)**
+   - `server.ts` applies security headers (`X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`), sliding-window IP rate limits (`createRateLimiter`), requires authenticated principals on `/api/v1/trips/*`, `/api/v1/sos`, and `/api/v1/marketplace/dispatch`, and hides marketplace dispatches from public `GET /api/v1/marketplace`.
+   - `PilotStore.reviewReport()` never falls back to `report.note` when `noticeSummary` is omitted, and `ReviewActionSchema` requires `noticeSummary` on `publish_notice`.
+   - `PilotStore.dispatchMarketplaceResponder()` keeps `status: 'acknowledged'` without simulating `'en_route'`.
+   - **Remaining prototype risk**: `POST /api/v1/session` still issues demo tokens (`DEMO_PERSONAS`) and `auth.ts` falls back to `EPHEMERAL_FALLBACK_KEY` if `NIGHTWALK_SESSION_SECRET` is unset or `< 16` chars; `/api/v1/mishaps`, `/api/v1/ratings`, and `/api/v1/marketplace/responders` accept rate-limited anonymous submissions for guest contributors; `.nightwalk_data/` remains local JSON persistence pending PostgreSQL/PostGIS or Firebase Admin unification.
 
 ## Verification Commands for Auditors
 

@@ -123,6 +123,20 @@ export default defineConfig(() => {
         '@': path.resolve(import.meta.dirname, '.'),
       },
     },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: 'firebase-firestore', test: /node_modules[\\/]@firebase[\\/]firestore|node_modules[\\/]firebase[\\/]firestore/ },
+              { name: 'firebase-auth', test: /node_modules[\\/]@firebase[\\/]auth|node_modules[\\/]firebase[\\/]auth|node_modules[\\/]@firebase[\\/]app|node_modules[\\/]firebase[\\/]app|node_modules[\\/]@firebase[\\/]util/ },
+              { name: 'leaflet-vendor', test: /node_modules[\\/]leaflet/ },
+              { name: 'motion-vendor', test: /node_modules[\\/]motion/ },
+            ],
+          },
+        },
+      },
+    },
     server: {
       hmr: false,
       ws: false as const,

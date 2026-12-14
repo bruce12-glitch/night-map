@@ -509,14 +509,15 @@ export class PilotStore {
           Math.max(nowMs + hours * 60 * 60 * 1000, todayMidnightMs + 24 * 60 * 60 * 1000),
         ).toISOString();
         this.state.conditionRevision += 1;
+        const categoryLabel = report.category.replace(/_/g, ' ');
         affectedNotice = {
           noticeId: `notice-${crypto.randomUUID().slice(0, 8)}`,
           segmentId: report.segmentId,
           category: report.category,
-          summary: (input.noticeSummary?.trim() || report.note || 'Reported corridor condition').slice(
-            0,
-            240,
-          ),
+          summary: (
+            input.noticeSummary?.trim() ||
+            `Verified ${categoryLabel} advisory on ${report.segmentId}.`
+          ).slice(0, 240),
           activeFromUtc: new Date(todayMidnightMs).toISOString(),
           expiresAtUtc,
           status: 'active',
@@ -1025,8 +1026,11 @@ export class PilotStore {
       .slice(0, 10);
   }
 
-  getRecentSosEvents(): SosEvent[] {
-    return [...this.state.sosEvents]
+  getRecentSosEvents(memberId?: string): SosEvent[] {
+    const items = memberId
+      ? this.state.sosEvents.filter((s) => s.memberId === memberId)
+      : this.state.sosEvents;
+    return [...items]
       .sort((a, b) => Date.parse(b.createdAtUtc) - Date.parse(a.createdAtUtc))
       .slice(0, 20);
   }
@@ -1421,7 +1425,7 @@ export class PilotStore {
         zoneId: responder.zoneId,
         urgency: input.urgency,
         note: input.note.trim().slice(0, 280),
-        status: input.urgency === 'urgent_sos' ? 'en_route' : 'acknowledged',
+        status: 'acknowledged',
         etaMinutes: responder.responseEtaMinutes,
         createdAtUtc: nowUtc,
       };

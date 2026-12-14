@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
-import { DatabaseSync } from 'node:sqlite';
 import { openTransit } from './integration/transit.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -104,7 +103,11 @@ const ReviewActionSchema = z
     expiresInHours: z.number().int().min(1).max(168).optional(),
     existingNoticeId: z.string().min(1).max(64).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (data) => data.action !== 'publish_notice' || (typeof data.noticeSummary === 'string' && data.noticeSummary.trim().length >= 6),
+    { message: 'Publishing a public notice requires a separate public noticeSummary (minimum 6 characters).' },
+  );
 
 const WithdrawNoticeSchema = z
   .object({
@@ -278,13 +281,44 @@ function sendError(
   });
 }
 
+function createRateLimiter(options: { windowMs: number; max: number }) {
+  const hits = new Map<string, number[]>();
+  return (req: TracedRequest, res: Response, next: NextFunction) => {
+    const key = `${req.ip || 'unknown'}:${req.path}`;
+    const now = Date.now();
+    const cutoff = now - options.windowMs;
+    const recent = (hits.get(key) ?? []).filter((ts) => ts > cutoff);
+    if (recent.length >= options.max) {
+      const retryAfterSec = Math.max(1, Math.ceil((recent[0] + options.windowMs - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      return sendError(res, 429, 'RATE_LIMITED', 'Too many requests. Please slow down and try again.', req.traceId);
+    }
+    recent.push(now);
+    hits.set(key, recent);
+    if (hits.size > 5000) {
+      for (const [k, timestamps] of hits) {
+        if (timestamps.length === 0 || timestamps[timestamps.length - 1] <= cutoff) {
+          hits.delete(k);
+        }
+      }
+    }
+    return next();
+  };
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '64kb' }));
 
-  // Attach trace_id & verify optional Bearer token on every request
+  const proxyRateLimit = createRateLimiter({ windowMs: 60_000, max: 45 });
+  const writeRateLimit = createRateLimiter({ windowMs: 60_000, max: 20 });
+
+  // Attach defensive headers, trace_id, & optional Bearer token verification on every request
   app.use((req: TracedRequest, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'DENY');
     const incoming = req.header('X-Trace-Id')?.trim();
     const traceId = incoming && incoming.length <= 64 ? incoming : crypto.randomUUID();
     req.traceId = traceId;
@@ -308,27 +342,12 @@ async function startServer() {
     directory.handler(req, res);
   });
 
-  // Read-only SQLite handle for geospatial nearby transit stop queries (CMRL, Suburban Rail, MTC)
-  let nearbyTransitStmt: ReturnType<DatabaseSync['prepare']> | null = null;
-  let transitVerifiedDate = '2026-01-01T00:00:00Z';
-  try {
-    const transitDb = new DatabaseSync(path.join(__dirname, 'data/chennai-transit.sqlite'), {
-      readOnly: true,
-    });
-    transitDb.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF');
-    const metaRow = transitDb
-      .prepare("SELECT value FROM metadata WHERE key = 'generated_at'")
-      .get() as { value?: string } | undefined;
-    if (metaRow?.value) transitVerifiedDate = metaRow.value;
-    nearbyTransitStmt = transitDb.prepare(
-      'SELECT id, feed, kind, name, description, lat, lng FROM places WHERE lat BETWEEN ? AND ? AND lng BETWEEN ? AND ? LIMIT 60',
-    );
-  } catch {
-    nearbyTransitStmt = null;
-  }
+  const transitVerifiedDate = directory?.meta?.retrieved
+    ? `${directory.meta.retrieved}T00:00:00Z`
+    : '2026-12-13T00:00:00Z';
 
   // --- Production OpenStreetMap Pedestrian Routing, Weather, Infrastructure, Nearby & Search ---
-  app.post('/api/v1/osm/route', async (req: TracedRequest, res: Response) => {
+  app.post('/api/v1/osm/route', proxyRateLimit, async (req: TracedRequest, res: Response) => {
     const parsed = OsmRouteSchema.safeParse(req.body);
     if (!parsed.success) {
       return sendError(res, 400, 'VALIDATION_ERROR', 'Provide valid origin and destination coordinates.', req.traceId);
@@ -369,7 +388,7 @@ async function startServer() {
     return res.json({ items });
   });
 
-  app.get('/api/v1/nearby', async (req: TracedRequest, res: Response) => {
+  app.get('/api/v1/nearby', proxyRateLimit, async (req: TracedRequest, res: Response) => {
     const lat = Number(req.query.lat ?? 13.0111);
     const lng = Number(req.query.lng ?? 80.2358);
     const rawCat = String(req.query.category ?? 'all').trim().toLowerCase();
@@ -468,15 +487,10 @@ async function startServer() {
       }
     }
 
-    // 2. Real Chennai Transit stops from SQLite DB (4,376 CMRL, Suburban Rail, MTC stops)
-    if ((category === 'transit' || category === 'all') && nearbyTransitStmt) {
+    // 2. Real Chennai Transit stops from checksum-verified SQLite DB (4,376 CMRL, Suburban Rail, MTC stops)
+    if ((category === 'transit' || category === 'all') && directory) {
       const delta = 0.022; // ~2.4 km radius
-      const rows = nearbyTransitStmt.all(
-        refPos.lat - delta,
-        refPos.lat + delta,
-        refPos.lng - delta,
-        refPos.lng + delta,
-      ) as Array<{
+      const rows = directory.findNearby(refPos.lat, refPos.lng, delta) as Array<{
         id: string;
         feed: string;
         kind: string;
@@ -586,7 +600,7 @@ async function startServer() {
     });
   });
 
-  app.get('/api/v1/search', async (req: TracedRequest, res: Response) => {
+  app.get('/api/v1/search', proxyRateLimit, async (req: TracedRequest, res: Response) => {
     const q = String(req.query.q ?? '').trim();
     const ql = q.toLowerCase();
 
@@ -961,7 +975,7 @@ async function startServer() {
     return res.json({ ratings: store.getAreaRatings(zoneId) });
   });
 
-  app.post('/api/v1/ratings', async (req: TracedRequest, res: Response, next: NextFunction) => {
+  app.post('/api/v1/ratings', writeRateLimit, async (req: TracedRequest, res: Response, next: NextFunction) => {
     try {
       const idempotencyKey = requireIdempotencyKey(req);
       const parsed = AreaRatingSchema.safeParse(req.body);
@@ -1000,7 +1014,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/v1/mishaps', async (req: TracedRequest, res: Response, next: NextFunction) => {
+  app.post('/api/v1/mishaps', writeRateLimit, async (req: TracedRequest, res: Response, next: NextFunction) => {
     try {
       const idempotencyKey = requireIdempotencyKey(req);
       const parsed = MishapUploadSchema.safeParse(req.body);
@@ -1046,7 +1060,7 @@ async function startServer() {
     return res.json({ briefs: store.getNewsSafetyBriefs() });
   });
 
-  app.post('/api/v1/news-safety', async (req: TracedRequest, res: Response) => {
+  app.post('/api/v1/news-safety', writeRateLimit, async (req: TracedRequest, res: Response) => {
     const parsed = NewsSafetySchema.safeParse(req.body);
     if (!parsed.success) {
       return sendError(res, 400, 'VALIDATION_ERROR', 'Provide a valid Chennai area or corridor name.', req.traceId);
@@ -1065,18 +1079,23 @@ async function startServer() {
     }
   });
 
-  // --- Live SafeWalk Journey Monitoring & Auto-SOS ---
+  // --- Live SafeWalk Journey Monitoring & Auto-SOS (Authenticated & Isolated per member) ---
   app.get('/api/v1/trips/mine', (req: TracedRequest, res: Response) => {
-    const memberId = req.principal?.memberId ?? 'guest-traveler';
+    if (!req.principal) {
+      return sendError(res, 401, 'AUTH_REQUIRED', 'Sign in to view your live journey sessions.', req.traceId);
+    }
     res.setHeader('Cache-Control', 'private, no-store');
     return res.json({
-      trips: store.getTripsForMember(memberId),
-      recentSos: store.getRecentSosEvents(),
+      trips: store.getTripsForMember(req.principal.memberId),
+      recentSos: store.getRecentSosEvents(req.principal.memberId),
     });
   });
 
-  app.post('/api/v1/trips/start', async (req: TracedRequest, res: Response, next: NextFunction) => {
+  app.post('/api/v1/trips/start', writeRateLimit, async (req: TracedRequest, res: Response, next: NextFunction) => {
     try {
+      if (!req.principal) {
+        return sendError(res, 401, 'AUTH_REQUIRED', 'Sign in to start a monitored journey.', req.traceId);
+      }
       const idempotencyKey = requireIdempotencyKey(req);
       const parsed = StartTripSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -1090,8 +1109,8 @@ async function startServer() {
       }
       const out = await store.startLiveTrip({
         idempotencyKey,
-        actorId: req.principal?.memberId ?? 'guest-traveler',
-        actorRole: req.principal?.role ?? 'anonymous',
+        actorId: req.principal.memberId,
+        actorRole: req.principal.role,
         originLabel: parsed.data.originLabel,
         destinationLabel: parsed.data.destinationLabel,
         zoneId: parsed.data.zoneId,
@@ -1114,14 +1133,17 @@ async function startServer() {
     '/api/v1/trips/:tripId/telemetry',
     async (req: TracedRequest, res: Response, next: NextFunction) => {
       try {
+        if (!req.principal) {
+          return sendError(res, 401, 'AUTH_REQUIRED', 'Sign in to post journey telemetry.', req.traceId);
+        }
         const parsed = TripTelemetrySchema.safeParse(req.body);
         if (!parsed.success) {
           return sendError(res, 400, 'VALIDATION_ERROR', 'Invalid GPS telemetry update.', req.traceId);
         }
         const out = await store.recordTripTelemetry({
           tripId: req.params.tripId,
-          actorId: req.principal?.memberId ?? 'guest-traveler',
-          actorRole: req.principal?.role ?? 'anonymous',
+          actorId: req.principal.memberId,
+          actorRole: req.principal.role,
           position: parsed.data.position,
           stationarySeconds: parsed.data.stationarySeconds,
           ipAddress: getMaskedIp(req),
@@ -1139,10 +1161,13 @@ async function startServer() {
     '/api/v1/trips/:tripId/complete',
     async (req: TracedRequest, res: Response, next: NextFunction) => {
       try {
+        if (!req.principal) {
+          return sendError(res, 401, 'AUTH_REQUIRED', 'Sign in to complete your journey.', req.traceId);
+        }
         const trip = await store.completeLiveTripSafe({
           tripId: req.params.tripId,
-          actorId: req.principal?.memberId ?? 'guest-traveler',
-          actorRole: req.principal?.role ?? 'anonymous',
+          actorId: req.principal.memberId,
+          actorRole: req.principal.role,
           ipAddress: getMaskedIp(req),
           traceId: req.traceId!,
         });
@@ -1154,8 +1179,11 @@ async function startServer() {
     },
   );
 
-  app.post('/api/v1/sos', async (req: TracedRequest, res: Response, next: NextFunction) => {
+  app.post('/api/v1/sos', writeRateLimit, async (req: TracedRequest, res: Response, next: NextFunction) => {
     try {
+      if (!req.principal) {
+        return sendError(res, 401, 'AUTH_REQUIRED', 'Sign in to log an SOS event.', req.traceId);
+      }
       const idempotencyKey = requireIdempotencyKey(req);
       const parsed = SosTriggerSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -1163,8 +1191,8 @@ async function startServer() {
       }
       const out = await store.triggerSosEvent({
         idempotencyKey,
-        actorId: req.principal?.memberId ?? 'guest-traveler',
-        actorRole: req.principal?.role ?? 'anonymous',
+        actorId: req.principal.memberId,
+        actorRole: req.principal.role,
         tripId: parsed.data.tripId ?? null,
         triggerType: parsed.data.triggerType,
         position: parsed.data.position,
@@ -1183,13 +1211,20 @@ async function startServer() {
   // --- Emergency Response Marketplace (Police, Transit Security & Nearby Shopkeepers) ---
   app.get('/api/v1/marketplace', (_req: TracedRequest, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    return res.json(store.getMarketplaceSnapshot());
+    return res.json({
+      responders: store.getMarketplaceSnapshot().responders,
+      dispatches: [],
+    });
   });
 
   app.post(
     '/api/v1/marketplace/dispatch',
+    writeRateLimit,
     async (req: TracedRequest, res: Response, next: NextFunction) => {
       try {
+        if (!req.principal) {
+          return sendError(res, 401, 'AUTH_REQUIRED', 'Sign in before requesting responder check-in.', req.traceId);
+        }
         const idempotencyKey = requireIdempotencyKey(req);
         const parsed = MarketplaceDispatchSchema.safeParse(req.body);
         if (!parsed.success) {
@@ -1197,8 +1232,8 @@ async function startServer() {
         }
         const out = await store.dispatchMarketplaceResponder({
           idempotencyKey,
-          actorId: req.principal?.memberId ?? 'guest-traveler',
-          actorRole: req.principal?.role ?? 'anonymous',
+          actorId: req.principal.memberId,
+          actorRole: req.principal.role,
           responderId: parsed.data.responderId,
           urgency: parsed.data.urgency,
           note: parsed.data.note,
@@ -1215,6 +1250,7 @@ async function startServer() {
 
   app.post(
     '/api/v1/marketplace/responders',
+    writeRateLimit,
     async (req: TracedRequest, res: Response, next: NextFunction) => {
       try {
         const idempotencyKey = requireIdempotencyKey(req);
@@ -1273,7 +1309,7 @@ async function startServer() {
     });
   });
 
-  app.get('/api/v1/map-overlays/buildings', async (req: TracedRequest, res: Response) => {
+  app.get('/api/v1/map-overlays/buildings', proxyRateLimit, async (req: TracedRequest, res: Response) => {
     const bboxSchema = z
       .object({
         south: z.coerce.number().min(-90).max(90),

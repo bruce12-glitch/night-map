@@ -75,6 +75,11 @@ test('openTransit verifies checksum and serves /api/v1/transit/stops queries', a
 
     const methodNotAllowed = await callHandler(transit.handler, 'POST', '/api/v1/transit/stops?area=Guindy');
     assert.equal(methodNotAllowed.status, 405);
+
+    assert.equal(transit.meta.retrieved, '2026-12-13');
+    const nearby = transit.findNearby(13.00828, 80.21249, 0.01) as Array<{ id: string }>;
+    assert.ok(nearby.length > 0);
+    assert.ok(nearby.some((p) => p.id === 'suburban:STN_GDY'));
   } finally {
     transit.close();
   }

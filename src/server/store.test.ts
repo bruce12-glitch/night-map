@@ -210,3 +210,55 @@ test('Private isolation ensures Student A cannot view Student B reports', () => 
   assert.ok(stuB.every((r) => r.memberId === 'stu-tambaram-02'));
   assert.ok(stuA.length > 0 && stuB.length > 0);
 });
+
+test('Publishing a notice without noticeSummary never leaks private report.note', async () => {
+  const store = new PilotStore(null);
+  const privateText = 'PRIVATE_REPORTER_NOTE_DO_NOT_PUBLISH_12345';
+  const created = await store.submitReport({
+    idempotencyKey: crypto.randomUUID(),
+    actorId: 'stu-potheri-01',
+    actorRole: 'student',
+    actorDisplayLabel: 'Student A',
+    segmentId: 'SEG-VEL-12',
+    category: 'obstruction',
+    observedAtUtc: DEPART_2000_IST_UTC,
+    note: privateText,
+    ipAddress: '****0001',
+    traceId: 'trace-privacy-1',
+  });
+
+  const reviewed = await store.reviewReport({
+    idempotencyKey: crypto.randomUUID(),
+    reportId: created.body.report.reportId,
+    expectedVersion: 1,
+    action: 'publish_notice',
+    reason: 'Confirmed by field team.',
+    expiresInHours: 12,
+    actorId: 'mod-chennai-01',
+    actorRole: 'moderator',
+    ipAddress: '****0001',
+    traceId: 'trace-privacy-2',
+  });
+
+  assert.ok(reviewed.body.notice);
+  assert.equal(reviewed.body.notice!.summary.includes(privateText), false);
+});
+
+test('Responder dispatch does not fabricate en_route status without confirmation', async () => {
+  const store = new PilotStore(null);
+  const { responders } = store.getMarketplaceSnapshot();
+  assert.ok(responders.length > 0);
+
+  const out = await store.dispatchMarketplaceResponder({
+    idempotencyKey: crypto.randomUUID(),
+    actorId: 'stu-potheri-01',
+    actorRole: 'student',
+    responderId: responders[0].responderId,
+    urgency: 'urgent_sos',
+    note: 'Testing unconfirmed dispatch state',
+    ipAddress: '****0001',
+    traceId: 'trace-dispatch-1',
+  });
+
+  assert.equal(out.body.dispatch.status, 'acknowledged');
+});

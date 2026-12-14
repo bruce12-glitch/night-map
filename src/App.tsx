@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Banknote,
@@ -63,18 +63,31 @@ import {
   type ThemePreference,
 } from './lib/firestoreService';
 import { CommuterMap } from './components/CommuterMap';
-import { ContributeView } from './components/ContributeView';
-import { EmergencyModal } from './components/EmergencyModal';
 import { ExploreDirectionsPanel } from './components/ExploreDirectionsPanel';
-import { JourneysView } from './components/JourneysView';
 import { LocationSearchBar, type SelectedLocation } from './components/LocationSearchBar';
 import { NearbyPlacesDrawer } from './components/NearbyPlacesDrawer';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { PlaceDetailsCard } from './components/PlaceDetailsCard';
-import { ProfileView } from './components/ProfileView';
 import { RouteBottomSheet } from './components/RouteBottomSheet';
-import { SafetyView } from './components/SafetyView';
-import { SetHomeModal } from './components/SetHomeModal';
+
+const ContributeView = lazy(() =>
+  import('./components/ContributeView').then((m) => ({ default: m.ContributeView })),
+);
+const JourneysView = lazy(() =>
+  import('./components/JourneysView').then((m) => ({ default: m.JourneysView })),
+);
+const SafetyView = lazy(() =>
+  import('./components/SafetyView').then((m) => ({ default: m.SafetyView })),
+);
+const ProfileView = lazy(() =>
+  import('./components/ProfileView').then((m) => ({ default: m.ProfileView })),
+);
+const EmergencyModal = lazy(() =>
+  import('./components/EmergencyModal').then((m) => ({ default: m.EmergencyModal })),
+);
+const SetHomeModal = lazy(() =>
+  import('./components/SetHomeModal').then((m) => ({ default: m.SetHomeModal })),
+);
 
 type PrimaryTab = 'explore' | 'contribute' | 'journeys' | 'safety' | 'profile';
 
@@ -693,87 +706,102 @@ export default function App() {
   ];
 
   const renderSecondaryDrawerContent = () => {
+    const fallback = (
+      <div className="p-6 space-y-3" aria-label="Loading panel">
+        <div className="h-20 rounded-2xl bg-black/5 dark:bg-white/5 animate-pulse" />
+        <div className="h-32 rounded-2xl bg-black/5 dark:bg-white/5 animate-pulse" />
+      </div>
+    );
+
     if (activeTab === 'contribute') {
       return (
-        <ContributeView
-          lang={lang}
-          user={user}
-          currentPos={userGps ?? origin.position}
-          userGps={userGps}
-          gpsBusy={gpsBusy}
-          verifiedReports={verifiedReports}
-          onRequestGps={() => handleRequestGps(false, false)}
-          onReportsChanged={() => void refreshVerifiedReports()}
-          onGoToProfile={() => {
-            setActiveTab('profile');
-            setDesktopPanelOpen(true);
-          }}
-        />
+        <Suspense fallback={fallback}>
+          <ContributeView
+            lang={lang}
+            user={user}
+            currentPos={userGps ?? origin.position}
+            userGps={userGps}
+            gpsBusy={gpsBusy}
+            verifiedReports={verifiedReports}
+            onRequestGps={() => handleRequestGps(false, false)}
+            onReportsChanged={() => void refreshVerifiedReports()}
+            onGoToProfile={() => {
+              setActiveTab('profile');
+              setDesktopPanelOpen(true);
+            }}
+          />
+        </Suspense>
       );
     }
     if (activeTab === 'journeys') {
       return (
-        <JourneysView
-          lang={lang}
-          user={user}
-          initialSubTab={journeysSubTab}
-          origin={origin}
-          destination={destination}
-          activeRoute={activeRoute}
-          userGps={userGps}
-          onUpdateUserGps={setUserGps}
-          onOpenEmergency={() => setSosOpen(true)}
-        />
+        <Suspense fallback={fallback}>
+          <JourneysView
+            lang={lang}
+            user={user}
+            initialSubTab={journeysSubTab}
+            origin={origin}
+            destination={destination}
+            activeRoute={activeRoute}
+            userGps={userGps}
+            onUpdateUserGps={setUserGps}
+            onOpenEmergency={() => setSosOpen(true)}
+          />
+        </Suspense>
       );
     }
     if (activeTab === 'safety') {
       return (
-        <SafetyView
-          lang={lang}
-          user={user}
-          isModerator={isModerator}
-          weather={weather}
-          nearbyHelp={nearbyHelp}
-          verifiedReports={verifiedReports}
-          currentPos={userGps ?? origin.position}
-          onReportsChanged={() => void refreshVerifiedReports()}
-          onGoToProfile={() => {
-            setActiveTab('profile');
-            setDesktopPanelOpen(true);
-          }}
-        />
+        <Suspense fallback={fallback}>
+          <SafetyView
+            lang={lang}
+            user={user}
+            isModerator={isModerator}
+            weather={weather}
+            nearbyHelp={nearbyHelp}
+            verifiedReports={verifiedReports}
+            currentPos={userGps ?? origin.position}
+            onReportsChanged={() => void refreshVerifiedReports()}
+            onGoToProfile={() => {
+              setActiveTab('profile');
+              setDesktopPanelOpen(true);
+            }}
+          />
+        </Suspense>
       );
     }
     return (
-      <ProfileView
-        lang={lang}
-        themePreference={themePreference}
-        resolvedTheme={resolvedTheme}
-        user={user}
-        authBusy={authBusy}
-        isModerator={isModerator}
-        emergencyContactName={emergencyContactName}
-        emergencyContactPhone={emergencyContactPhone}
-        savedPlaces={savedPlaces}
-        currentMapCenter={userGps ?? origin.position}
-        onSignInGoogle={() => void handleGoogleSignIn()}
-        onSignOut={() => void handleSignOut()}
-        onSaveEmergencyContact={handleSaveEmergencyContact}
-        onAddSavedPlace={handleAddSavedPlace}
-        onDeleteSavedPlace={handleDeleteSavedPlace}
-        onChangeLanguage={handleChangeLanguage}
-        onChangeThemePreference={handleChangeThemePreference}
-        onSelectSavedDestination={(sp) => {
-          setDestination({
-            label: sp.label,
-            subtitle: sp.address,
-            position: { lat: sp.lat, lng: sp.lng },
-          });
-          setActiveTab('explore');
-          setDesktopPanelOpen(true);
-        }}
-        onOpenSetHome={() => setSetHomeOpen(true)}
-      />
+      <Suspense fallback={fallback}>
+        <ProfileView
+          lang={lang}
+          themePreference={themePreference}
+          resolvedTheme={resolvedTheme}
+          user={user}
+          authBusy={authBusy}
+          isModerator={isModerator}
+          emergencyContactName={emergencyContactName}
+          emergencyContactPhone={emergencyContactPhone}
+          savedPlaces={savedPlaces}
+          currentMapCenter={userGps ?? origin.position}
+          onSignInGoogle={() => void handleGoogleSignIn()}
+          onSignOut={() => void handleSignOut()}
+          onSaveEmergencyContact={handleSaveEmergencyContact}
+          onAddSavedPlace={handleAddSavedPlace}
+          onDeleteSavedPlace={handleDeleteSavedPlace}
+          onChangeLanguage={handleChangeLanguage}
+          onChangeThemePreference={handleChangeThemePreference}
+          onSelectSavedDestination={(sp) => {
+            setDestination({
+              label: sp.label,
+              subtitle: sp.address,
+              position: { lat: sp.lat, lng: sp.lng },
+            });
+            setActiveTab('explore');
+            setDesktopPanelOpen(true);
+          }}
+          onOpenSetHome={() => setSetHomeOpen(true)}
+        />
+      </Suspense>
     );
   };
 
@@ -1275,30 +1303,38 @@ export default function App() {
       </nav>
 
       {/* Set Home Modal */}
-      <SetHomeModal
-        open={setHomeOpen}
-        onClose={() => setSetHomeOpen(false)}
-        lang={lang}
-        homePlace={homePlace}
-        userGps={userGps}
-        currentCenter={userGps ?? origin.position}
-        gpsBusy={gpsBusy}
-        onRequestGps={() => handleRequestGps(false, false)}
-        onSaveHome={handleSaveHome}
-        onDeleteHome={handleDeleteSavedPlace}
-        onNavigateHome={handleNavigateHome}
-      />
+      {setHomeOpen && (
+        <Suspense fallback={null}>
+          <SetHomeModal
+            open={setHomeOpen}
+            onClose={() => setSetHomeOpen(false)}
+            lang={lang}
+            homePlace={homePlace}
+            userGps={userGps}
+            currentCenter={userGps ?? origin.position}
+            gpsBusy={gpsBusy}
+            onRequestGps={() => handleRequestGps(false, false)}
+            onSaveHome={handleSaveHome}
+            onDeleteHome={handleDeleteSavedPlace}
+            onNavigateHome={handleNavigateHome}
+          />
+        </Suspense>
+      )}
 
       {/* Persistent Emergency Assistance Modal */}
-      <EmergencyModal
-        open={sosOpen}
-        onClose={() => setSosOpen(false)}
-        lang={lang}
-        currentPos={userGps ?? origin.position}
-        emergencyContactName={emergencyContactName}
-        emergencyContactPhone={emergencyContactPhone}
-        nearbyHelp={nearbyHelp}
-      />
+      {sosOpen && (
+        <Suspense fallback={null}>
+          <EmergencyModal
+            open={sosOpen}
+            onClose={() => setSosOpen(false)}
+            lang={lang}
+            currentPos={userGps ?? origin.position}
+            emergencyContactName={emergencyContactName}
+            emergencyContactPhone={emergencyContactPhone}
+            nearbyHelp={nearbyHelp}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

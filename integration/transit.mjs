@@ -27,6 +27,16 @@ export function openTransit(path = fileURLToPath(new URL('../data/chennai-transi
     "CASE p.kind WHEN 'station' THEN 0 WHEN 'entrance' THEN 1 ELSE 2 END,"+
     "p.name COLLATE NOCASE, p.id LIMIT $limit"
   );
+  const nearbyStmt = db.prepare(
+    'SELECT id, feed, kind, name, description, lat, lng FROM places WHERE lat BETWEEN $minLat AND $maxLat AND lng BETWEEN $minLng AND $maxLng LIMIT 60',
+  );
+  const findNearby = (lat, lng, delta = 0.022) =>
+    nearbyStmt.all({
+      $minLat: lat - delta,
+      $maxLat: lat + delta,
+      $minLng: lng - delta,
+      $maxLng: lng + delta,
+    });
   const handler = (req,res) => {
     const send = (status,body) => {
       res.statusCode=status;
@@ -54,5 +64,5 @@ export function openTransit(path = fileURLToPath(new URL('../data/chennai-transi
       return send(503,{error:'Transit directory unavailable'});
     }
   };
-  return {handler,close:()=>db.close()};
+  return {handler, meta, findNearby, close:()=>db.close()};
 }
