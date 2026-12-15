@@ -18,9 +18,12 @@ Checklist for deploying **Chennai NightWalk** outside AI Studio onto a productio
   - Without a billing-enabled `GEMINI_API_KEY` configured on the server, `/api/v1/ask-maps`, `/api/v1/maps-grounding/open-status`, `/api/v1/maps-grounding/corridor-context`, and `/api/v1/news-safety` return API key/quota/grounding errors (`403` / `429` / `502`).
 - **Demo Persona Quick-Login (`GET /api/v1/personas`, `POST /api/v1/session`):**
   - When `NODE_ENV=production`, `server.ts` intentionally blocks demo persona endpoints (`403 DEMO_AUTH_DISABLED`) so only real authentication is permitted.
-- **Server-Side Hazard Reports, Notices & Journey Logs (`.nightwalk_data/state.json`):**
-  - `PilotStore` (`server.ts` -> `src/server/store.ts`) persists reports, corridor notices, live trips, SOS dispatches, and audit logs to **`.nightwalk_data/state.json`** (note: `data/` only holds the read-only transit SQLite database and CSVs).
-  - On stateless hosts (Cloud Run, Render, Railway, etc.), local disk resets on restart/redeploy unless you attach a persistent volume at `.nightwalk_data/` or migrate `PilotStore` to Firestore/PostgreSQL.
+- **Stateless Production Server Mode (Zero Local Disk Dependency):**
+  - Community hazard reports, saved places, user profiles, and Real-Time Guardian Tracking Links (`/?track=<token>`) are persisted directly in **Firebase Firestore**.
+  - When `NODE_ENV=production` or `NIGHTWALK_STATELESS=true`, `server.ts` runs `PilotStore` purely in memory (`storageMode: "stateless_memory"`) without writing `.nightwalk_data/state.json` to ephemeral disk — ready out of the box for Cloud Run, Render, Railway, or Fly.io.
+- **Automated Server-Sent SOS SMS Alerts (`POST /api/v1/sos/notify`):**
+  - If an unanswered 60-second check-in countdown reaches `0s`, the server can automatically dispatch a real SMS via **Twilio** (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`) or **MSG91** (`MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID`).
+  - When those keys are omitted, the endpoint honestly returns `{ configured: false }` and the Live Walk HUD prompts one-tap prefilled **WhatsApp** (`wa.me`) and **SMS** (`sms:`) alerts instead.
 
 ## 3. Production Server Checklist
 
@@ -28,19 +31,19 @@ Checklist for deploying **Chennai NightWalk** outside AI Studio onto a productio
    - `NODE_ENV=production`
    - `PORT=3000` (or the port assigned by your host)
    - `TRUST_PROXY=true` (required behind Nginx, Cloudflare, Cloud Run, Render, etc. so rate-limiting and client IP logging work accurately)
+   - `NIGHTWALK_STATELESS=true` (enabled by default in production so no local disk volume is needed)
    - `NIGHTWALK_SESSION_SECRET` — strong random secret (enforced **minimum 16 characters** by `src/server/auth.ts`; **32+ random chars** recommended)
-   - `GEMINI_API_KEY` — billing-enabled Gemini API key (server-side only)
+   - `GEMINI_API_KEY` — billing-enabled Gemini API key (server-side only; falls back cleanly to Chennai verified directory if omitted)
+   - *(Optional)* `TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` + `TWILIO_FROM_NUMBER` **or** `MSG91_AUTH_KEY` + `MSG91_TEMPLATE_ID` for automated background SMS on unanswered check-in countdowns
 2. **Set Vite build-time environment variables (export before `npm run build`):**
-   - `VITE_GOOGLE_MAPS_API_KEY` — Google Cloud key with **Maps JavaScript API**, **Places API (New)**, and **Routes API** enabled, restricted by HTTP referrer to your domain
-   - `VITE_GOOGLE_MAPS_MAP_ID` — real Map ID created in Google Cloud Console → Maps Management (overrides `DEMO_MAP_ID` in `src/components/GoogleCommuterMap.tsx`)
+   - `VITE_GOOGLE_MAPS_API_KEY` — billing-enabled Maps JS + Places (New) + Routes API key restricted by HTTP referrer to your domain
+   - `VITE_GOOGLE_MAPS_MAP_ID` — real Map ID for vector map & Advanced Markers
    - *(Optional)* `VITE_UBER_CLIENT_ID` and `VITE_OLA_UTM_SOURCE` to enable partner ride-booking deep links (`JourneysView.tsx`, `src/domain/providers.ts`)
 3. **Build and serve cleanly:**
    - Require **Node.js 24+** (`node:sqlite`).
    - Run `npm run build` (with `VITE_*` variables present), then start the server with `npm start`.
 4. **Update Firebase Authorized Domains & Rules:**
-   - In **Firebase Console → Authentication → Settings → Authorized domains**, add your production domain so Google Sign-In works.
-   - To move to your own Firebase project, update `firebase-applet-config.json` and deploy `firestore.rules`.
+   - In **Firebase Console → Authentication → Settings → Authorized domains**, add your production domain so Sign-In works.
+   - To move to your own Firebase project, update `firebase-applet-config.json` and deploy `firestore.rules` (including `/guardianSessions/{token}`).
 5. **Serve over HTTPS:**
-   - Real browser GPS tracking (`My Location` / `Live Walk HUD`) and PWA installation require HTTPS on non-`localhost` origins.
-6. **Attach persistent storage (or migrate `PilotStore`):**
-   - Mount a persistent disk for the server's `.nightwalk_data/` directory—or migrate `PilotStore` to Firestore/SQL—before deploying to ephemeral containers.
+   - Real browser GPS tracking (`My Location` / `Live Walk HUD`), Eyes-Free Voice SOS microphone detection (`SpeechRecognition`), Screen Wake Lock, and PWA installation require HTTPS on non-`localhost` origins.

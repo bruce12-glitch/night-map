@@ -9,9 +9,9 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
-  type Timestamp,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
@@ -489,3 +489,253 @@ export async function submitAreaRating(input: {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
+
+export type GuardianSessionStatus = 'active' | 'sos_alert' | 'arrived_safe';
+
+export interface GuardianSessionDoc {
+  token: string;
+  ownerId: string;
+  walkerLabel: string;
+  originLabel: string;
+  destinationLabel: string;
+  status: GuardianSessionStatus;
+  currentLat: number;
+  currentLng: number;
+  destinationLat: number;
+  destinationLng: number;
+  remainingMetres: number;
+  etaMinutes: number;
+  currentStep: string;
+  routePath: Array<{ lat: number; lng: number }>;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+  expiresAt?: Timestamp;
+}
+
+function generateGuardianToken(): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
+  const bytes = new Uint8Array(32);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let token = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    token += alphabet[bytes[i] % alphabet.length];
+  }
+  return token;
+}
+
+/**
+ * Downsamples a walking route polyline to <= 50 vertices (min 2) to stay strictly within
+ * Firestore security rule array bounds while preserving start, end, and corridor shape.
+ */
+export function downsampleRoutePath(
+  geometry: Array<{ lat: number; lng: number }>,
+  fallbackStart: { lat: number; lng: number },
+  fallbackEnd: { lat: number; lng: number },
+  maxPoints = 50,
+): Array<{ lat: number; lng: number }> {
+  const valid = geometry
+    .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng))
+    .map((p) => ({ lat: Number(p.lat.toFixed(6)), lng: Number(p.lng.toFixed(6)) }));
+
+  if (valid.length < 2) {
+    return [
+      { lat: Number(fallbackStart.lat.toFixed(6)), lng: Number(fallbackStart.lng.toFixed(6)) },
+      { lat: Number(fallbackEnd.lat.toFixed(6)), lng: Number(fallbackEnd.lng.toFixed(6)) },
+    ];
+  }
+  if (valid.length <= maxPoints) return valid;
+
+  const out: Array<{ lat: number; lng: number }> = [valid[0]];
+  const step = (valid.length - 1) / (maxPoints - 1);
+  for (let i = 1; i < maxPoints - 1; i += 1) {
+    out.push(valid[Math.round(i * step)]);
+  }
+  out.push(valid[valid.length - 1]);
+  return out;
+}
+
+export async function createGuardianSession(input: {
+  walkerLabel: string;
+  originLabel: string;
+  destinationLabel: string;
+  currentLat: number;
+  currentLng: number;
+  destinationLat: number;
+  destinationLng: number;
+  remainingMetres: number;
+  etaMinutes: number;
+  currentStep: string;
+  routePath: Array<{ lat: number; lng: number }>;
+  ttlHours?: number;
+}): Promise<GuardianSessionDoc> {
+  const uid = requireVerifiedUid('create a live guardian tracking link');
+  const token = generateGuardianToken();
+  const path = `guardianSessions/${token}`;
+  const hours = Math.max(0.5, Math.min(3.5, input.ttlHours ?? 2));
+  const expiresAt = Timestamp.fromMillis(Date.now() + Math.round(hours * 3_600_000));
+  const boundedPath = downsampleRoutePath(
+    input.routePath,
+    { lat: input.currentLat, lng: input.currentLng },
+    { lat: input.destinationLat, lng: input.destinationLng },
+    50,
+  );
+  const payload = {
+    ownerId: uid,
+    walkerLabel: clampStr(input.walkerLabel, 60) || 'Chennai Commuter',
+    originLabel: clampStr(input.originLabel, 120) || 'Start point',
+    destinationLabel: clampStr(input.destinationLabel, 120) || 'Destination',
+    status: 'active' as GuardianSessionStatus,
+    currentLat: input.currentLat,
+    currentLng: input.currentLng,
+    destinationLat: input.destinationLat,
+    destinationLng: input.destinationLng,
+    remainingMetres: Math.max(0, Math.min(50000, Math.round(input.remainingMetres))),
+    etaMinutes: Math.max(0, Math.min(360, Math.round(input.etaMinutes))),
+    currentStep: clampStr(input.currentStep, 180),
+    routePath: boundedPath,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    expiresAt,
+  };
+  try {
+    await setDoc(doc(db, 'guardianSessions', token), payload);
+    return {
+      token,
+      ownerId: uid,
+      walkerLabel: payload.walkerLabel,
+      originLabel: payload.originLabel,
+      destinationLabel: payload.destinationLabel,
+      status: 'active',
+      currentLat: payload.currentLat,
+      currentLng: payload.currentLng,
+      destinationLat: payload.destinationLat,
+      destinationLng: payload.destinationLng,
+      remainingMetres: payload.remainingMetres,
+      etaMinutes: payload.etaMinutes,
+      currentStep: payload.currentStep,
+      routePath: boundedPath,
+      expiresAt,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateGuardianHeartbeat(
+  token: string,
+  input: {
+    currentLat: number;
+    currentLng: number;
+    remainingMetres: number;
+    etaMinutes: number;
+    currentStep: string;
+    routePath?: Array<{ lat: number; lng: number }>;
+  },
+): Promise<void> {
+  requireVerifiedUid('update your live guardian tracking session');
+  const path = `guardianSessions/${token}`;
+  try {
+    const payload: Record<string, unknown> = {
+      currentLat: input.currentLat,
+      currentLng: input.currentLng,
+      remainingMetres: Math.max(0, Math.min(50000, Math.round(input.remainingMetres))),
+      etaMinutes: Math.max(0, Math.min(360, Math.round(input.etaMinutes))),
+      currentStep: clampStr(input.currentStep, 180),
+      updatedAt: serverTimestamp(),
+    };
+    if (input.routePath && input.routePath.length >= 2) {
+      payload.routePath = downsampleRoutePath(
+        input.routePath,
+        { lat: input.currentLat, lng: input.currentLng },
+        input.routePath[input.routePath.length - 1],
+        50,
+      );
+    }
+    await updateDoc(doc(db, 'guardianSessions', token), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function finishGuardianSession(
+  token: string,
+  status: 'arrived_safe' | 'sos_alert',
+  input: {
+    currentLat: number;
+    currentLng: number;
+    remainingMetres: number;
+    etaMinutes: number;
+    currentStep: string;
+    currentExpiresAt?: Timestamp;
+  },
+): Promise<void> {
+  requireVerifiedUid('update your live guardian tracking status');
+  const path = `guardianSessions/${token}`;
+  try {
+    // When arrived safe, shorten expiry to 15 minutes so guardians see confirmation before auto-expiry
+    const shortExpMs = Date.now() + 15 * 60 * 1000;
+    const prevExpMs = input.currentExpiresAt?.toMillis?.() ?? shortExpMs;
+    const nextExpiresAt =
+      status === 'arrived_safe'
+        ? Timestamp.fromMillis(Math.min(prevExpMs, shortExpMs))
+        : input.currentExpiresAt ?? Timestamp.fromMillis(prevExpMs);
+
+    await updateDoc(doc(db, 'guardianSessions', token), {
+      status,
+      currentLat: input.currentLat,
+      currentLng: input.currentLng,
+      remainingMetres: status === 'arrived_safe' ? 0 : Math.max(0, Math.min(50000, Math.round(input.remainingMetres))),
+      etaMinutes: status === 'arrived_safe' ? 0 : Math.max(0, Math.min(360, Math.round(input.etaMinutes))),
+      currentStep: clampStr(
+        status === 'arrived_safe' ? 'Arrived safe at destination' : input.currentStep,
+        180,
+      ),
+      expiresAt: nextExpiresAt,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function revokeGuardianSession(token: string): Promise<void> {
+  requireVerifiedUid('expire your guardian tracking link');
+  const path = `guardianSessions/${token}`;
+  try {
+    await deleteDoc(doc(db, 'guardianSessions', token));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeGuardianSession(
+  token: string,
+  onData: (session: GuardianSessionDoc | null) => void,
+  onError?: (err: Error) => void,
+): () => void {
+  if (!/^[a-zA-Z0-9_-]{24,64}$/.test(token)) {
+    onData(null);
+    return () => {};
+  }
+  const ref = doc(db, 'guardianSessions', token);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData({ token: snap.id, ...(snap.data() as Omit<GuardianSessionDoc, 'token'>) });
+    },
+    (error) => {
+      onError?.(error);
+    },
+  );
+}
+

@@ -35,7 +35,15 @@ import {
   type NearbyInfrastructurePoint,
   type WeatherAdvisory,
 } from './domain/commuterRouting';
-import { computeBearingDegrees, resolveStepCoordinate } from './domain/liveWalkGuidance';
+import {
+  computeBearingDegrees,
+  parseGuardianTrackParam,
+  resolveStepCoordinate,
+} from './domain/liveWalkGuidance';
+import {
+  filterActiveCommunityReports,
+  matchVerifiedReportsToPolyline,
+} from './domain/routeEnrichment';
 import { buildRouteShareUrl, parseSharedUrlParams } from './domain/shareLinks';
 import type { LatLng } from './domain/types';
 import { t, type Lang } from './i18n/translations';
@@ -99,6 +107,9 @@ const EmergencyModal = lazy(() =>
 );
 const SetHomeModal = lazy(() =>
   import('./components/SetHomeModal').then((m) => ({ default: m.SetHomeModal })),
+);
+const GuardianTrackerView = lazy(() =>
+  import('./components/GuardianTrackerView').then((m) => ({ default: m.GuardianTrackerView })),
 );
 
 type PrimaryTab = 'explore' | 'contribute' | 'journeys' | 'safety' | 'profile';
@@ -171,12 +182,16 @@ function GoogleRoutesBridge({
   destination,
   preferStepFree,
   infrastructure,
+  verifiedReports,
+  osmReferenceRoutes,
   onUpdate,
 }: {
   origin: LatLng;
   destination: LatLng;
   preferStepFree: boolean;
   infrastructure: NearbyInfrastructurePoint[];
+  verifiedReports: CommunityReportDoc[];
+  osmReferenceRoutes: CommuterRouteRecommendation[];
   onUpdate: (state: {
     routes: CommuterRouteRecommendation[] | null;
     loading: boolean;
@@ -189,6 +204,8 @@ function GoogleRoutesBridge({
     preferStepFree,
     enabled: true,
     infrastructure,
+    verifiedReports,
+    osmReferenceRoutes,
   });
 
   const onUpdateRef = useRef(onUpdate);
@@ -206,6 +223,9 @@ function GoogleRoutesBridge({
 }
 
 export default function App() {
+  const [guardianTrackToken, setGuardianTrackToken] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? parseGuardianTrackParam(window.location.search) : null,
+  );
   const isDesktop = useIsDesktop();
   const [activeTab, setActiveTab] = useState<PrimaryTab>('explore');
   const [desktopPanelOpen, setDesktopPanelOpen] = useState(true);
@@ -859,16 +879,40 @@ export default function App() {
     );
   }, [selectedPlace, savedPlaces]);
 
+  const activeVerifiedReports = useMemo(
+    () => filterActiveCommunityReports(verifiedReports),
+    [verifiedReports],
+  );
+
+  // Enrich OSM routes with active moderator-verified Firestore community advisories
+  const enrichedOsmRoutes = useMemo(() => {
+    if (activeVerifiedReports.length === 0) return routes;
+    const nowMs = Date.now();
+    return routes.map((r) => {
+      const matched = matchVerifiedReportsToPolyline(r.geometry, activeVerifiedReports, nowMs);
+      if (matched.length === 0) return r;
+      const existingIds = new Set(r.advisories.map((a) => a.id));
+      const mergedAdvisories = [
+        ...r.advisories,
+        ...matched.filter((m) => !existingIds.has(m.id)),
+      ];
+      return {
+        ...r,
+        advisories: mergedAdvisories,
+      };
+    });
+  }, [routes, activeVerifiedReports]);
+
   // Strict ToS engine routing: Leaflet/OSM fallback NEVER receives Google Routes API results
   const displayedRoutes = useMemo(() => {
     if (useGoogleMaps) {
       if (googleRouteState.routes && googleRouteState.routes.length > 0) {
         return googleRouteState.routes;
       }
-      return routes;
+      return enrichedOsmRoutes;
     }
-    return routes;
-  }, [useGoogleMaps, googleRouteState.routes, routes]);
+    return enrichedOsmRoutes;
+  }, [useGoogleMaps, googleRouteState.routes, enrichedOsmRoutes]);
 
   const effectiveRouteLoading = useGoogleMaps
     ? googleRouteState.loading && displayedRoutes.length === 0
@@ -918,6 +962,14 @@ export default function App() {
     setSelectedChoice(route.choiceKey);
     setLiveWalkHudActive(true);
     setActiveTab('explore');
+  }, []);
+
+  const handleRerouteFromCurrentPos = useCallback((pos: LatLng) => {
+    setOrigin({
+      label: 'Current GPS location',
+      subtitle: `${pos.lat.toFixed(4)}, ${pos.lng.toFixed(4)}`,
+      position: pos,
+    });
   }, []);
 
   const navTabs: Array<{ id: PrimaryTab; label: string; icon: typeof Compass }> = [
@@ -1067,6 +1119,8 @@ export default function App() {
           destination={destination.position}
           preferStepFree={preferStepFree}
           infrastructure={infrastructure}
+          verifiedReports={activeVerifiedReports}
+          osmReferenceRoutes={enrichedOsmRoutes}
           onUpdate={setGoogleRouteState}
         />
       )}
@@ -1354,11 +1408,15 @@ export default function App() {
           {liveWalkHudActive && activeRoute && (
             <LiveWalkHud
               lang={lang}
+              user={user}
               origin={origin}
               destination={destination}
               route={activeRoute}
               userGps={userGps}
+              emergencyContactName={emergencyContactName}
+              emergencyContactPhone={emergencyContactPhone}
               onUpdateUserGps={setUserGps}
+              onRerouteFromCurrentPos={handleRerouteFromCurrentPos}
               onOpenStreetView={(target) => setStreetViewTarget(target)}
               onOpenSos={() => setSosOpen(true)}
               onArrivedSafe={() => {
@@ -1763,6 +1821,30 @@ export default function App() {
       </div>
     </div>
   );
+
+  if (guardianTrackToken) {
+    return (
+      <Suspense
+        fallback={
+          <div className="h-dvh w-screen flex items-center justify-center bg-[#F2F5F7] dark:bg-[#1F2022] text-sm text-[#5E6368]">
+            Loading live guardian tracker...
+          </div>
+        }
+      >
+        <GuardianTrackerView
+          token={guardianTrackToken}
+          onExitToApp={() => {
+            setGuardianTrackToken(null);
+            if (typeof window !== 'undefined' && window.history?.replaceState) {
+              const url = new URL(window.location.href);
+              url.searchParams.delete('track');
+              window.history.replaceState({}, '', url.pathname + url.search);
+            }
+          }}
+        />
+      </Suspense>
+    );
+  }
 
   if (useGoogleMaps) {
     return (

@@ -39,6 +39,7 @@ import {
   fetchBuildings3DInBbox,
   getTrafficOverlays,
 } from './src/server/mapOverlays.ts';
+import { dispatchAutomatedSosSms } from './src/server/sosNotifier.ts';
 import { PilotStore, StoreError } from './src/server/store.ts';
 
 dotenv.config();
@@ -47,7 +48,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number.parseInt(process.env.PORT ?? '3000', 10) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-const store = new PilotStore(path.join(__dirname, '.nightwalk_data'));
+// Stateless by default in production or when NIGHTWALK_STATELESS=true so Cloud Run / Render / Railway
+// never depend on ephemeral local disk (.nightwalk_data/state.json). User state lives in Firestore.
+const STATELESS_MODE =
+  process.env.NIGHTWALK_STATELESS === 'true' ||
+  (IS_PROD && process.env.NIGHTWALK_PERSIST_DISK !== 'true');
+const store = new PilotStore(STATELESS_MODE ? null : path.join(__dirname, '.nightwalk_data'));
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -285,6 +291,23 @@ const ValidatePickupSchema = z
   })
   .strict();
 
+const SosNotifySchema = z
+  .object({
+    recipientPhone: z.string().trim().min(7).max(24),
+    walkerLabel: z.string().trim().min(1).max(60),
+    reason: z.enum(['prolonged_stop', 'voice_sos', 'manual_checkin']),
+    coordinates: LatLngSchema,
+    destinationLabel: z.string().trim().min(1).max(120),
+    trackingUrl: z
+      .string()
+      .trim()
+      .url()
+      .max(300)
+      .refine((u) => u.startsWith('https://') || u.startsWith('http://'), 'Must be HTTP(S) URL')
+      .optional(),
+  })
+  .strict();
+
 interface TracedRequest extends Request {
   traceId?: string;
   principal?: SessionPrincipal | null;
@@ -372,6 +395,7 @@ async function startServer() {
 
   const proxyRateLimit = createRateLimiter({ windowMs: 60_000, max: 45 });
   const writeRateLimit = createRateLimiter({ windowMs: 60_000, max: 20 });
+  const sosNotifyRateLimit = createRateLimiter({ windowMs: 60_000, max: 5 });
   const telemetryRateLimit = createRateLimiter({ windowMs: 60_000, max: 60 });
 
   // Attach defensive headers, validated trace_id, & optional Bearer token verification before body parsing
@@ -745,12 +769,43 @@ async function startServer() {
     const graph = store.getGraphSnapshot();
     res.json({
       status: 'ok',
+      storageMode: STATELESS_MODE ? 'stateless_memory' : 'local_disk',
+      smsGatewayConfigured: Boolean(
+        (process.env.TWILIO_ACCOUNT_SID &&
+          process.env.TWILIO_AUTH_TOKEN &&
+          process.env.TWILIO_FROM_NUMBER) ||
+          (process.env.MSG91_AUTH_KEY && process.env.MSG91_TEMPLATE_ID),
+      ),
       graphRevision: graph.graphRevision,
       conditionRevision: graph.conditionRevision,
       timestampUtc: new Date().toISOString(),
       traceId: req.traceId,
     });
   });
+
+  // --- Automated Emergency SMS Alert (Twilio / MSG91 when configured via server env vars) ---
+  app.post('/api/v1/sos/notify', sosNotifyRateLimit, asyncHandler(async (req: TracedRequest, res: Response) => {
+    const parsed = SosNotifySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return sendError(
+        res,
+        400,
+        'VALIDATION_ERROR',
+        'Provide a valid emergency phone number, coordinates, reason, and destination.',
+        req.traceId,
+      );
+    }
+    const result = await dispatchAutomatedSosSms({
+      recipientPhone: parsed.data.recipientPhone,
+      walkerLabel: parsed.data.walkerLabel,
+      reason: parsed.data.reason,
+      coordinates: parsed.data.coordinates,
+      destinationLabel: parsed.data.destinationLabel,
+      trackingUrl: parsed.data.trackingUrl,
+    });
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.status(200).json(result);
+  }));
 
   app.get('/api/v1/personas', (req: TracedRequest, res: Response) => {
     if (IS_PROD) {
@@ -1221,7 +1276,12 @@ async function startServer() {
       res.setHeader('Cache-Control', 'private, no-store');
       return res.status(200).json(result);
     } catch (err: unknown) {
-      console.error('Ask Maps grounding failed:', err instanceof Error ? err.message : err);
+      const status = (err as { status?: number })?.status;
+      if (status === 429 || status === 503) {
+        console.warn(`Ask Maps returned HTTP ${status} (traceId=${req.traceId})`);
+      } else {
+        console.error('Ask Maps grounding failed:', err instanceof Error ? err.message : err);
+      }
       return sendGeminiGroundingError(
         res,
         err,
@@ -1253,7 +1313,12 @@ async function startServer() {
       res.setHeader('Cache-Control', 'private, no-store');
       return res.status(200).json(result);
     } catch (err: unknown) {
-      console.error('Live open-status grounding failed:', err instanceof Error ? err.message : err);
+      const status = (err as { status?: number })?.status;
+      if (status === 429 || status === 503) {
+        console.warn(`Live open-status returned HTTP ${status} (traceId=${req.traceId})`);
+      } else {
+        console.error('Live open-status grounding failed:', err instanceof Error ? err.message : err);
+      }
       return sendGeminiGroundingError(
         res,
         err,
@@ -1285,7 +1350,12 @@ async function startServer() {
       res.setHeader('Cache-Control', 'private, no-store');
       return res.status(200).json(result);
     } catch (err: unknown) {
-      console.error('Corridor context grounding failed:', err instanceof Error ? err.message : err);
+      const status = (err as { status?: number })?.status;
+      if (status === 429 || status === 503) {
+        console.warn(`Corridor context returned HTTP ${status} (traceId=${req.traceId})`);
+      } else {
+        console.error('Corridor context grounding failed:', err instanceof Error ? err.message : err);
+      }
       return sendGeminiGroundingError(
         res,
         err,

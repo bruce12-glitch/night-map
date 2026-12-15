@@ -165,12 +165,140 @@ export function evaluateLiveWalkGuidance(input: {
     remainingDistanceMetres: remaining.toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN).toFixed(0),
     remainingMinutes,
     offRouteMetres: offRoute.toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN).toFixed(0),
-    isOffRoute: offRoute.gt(new Decimal(120)),
+    isOffRoute: offRoute.gt(new Decimal(90)),
     hasArrived: directToDest.lte(new Decimal(45)),
     isProlongedStop: stationarySeconds >= 240,
     lookAheadLocation,
     lookAheadHeading,
   };
+}
+
+/**
+ * Determines whether Live Walk HUD should automatically trigger a fresh walking route
+ * recalculation when GPS drifts > 90 m off-route, enforcing a deterministic cooldown.
+ */
+export function shouldAutoReroute(input: {
+  isOffRoute: boolean;
+  hasArrived: boolean;
+  gpsTrackingActive: boolean;
+  lastRerouteAtMs: number;
+  nowMs: number;
+  cooldownMs?: number;
+}): boolean {
+  if (!input.gpsTrackingActive || !input.isOffRoute || input.hasArrived) {
+    return false;
+  }
+  const cooldown = input.cooldownMs ?? 30_000;
+  return input.nowMs - input.lastRerouteAtMs >= cooldown;
+}
+
+/**
+ * Formats a concise, natural spoken turn instruction for Web Speech Synthesis (English / Tamil).
+ */
+export function formatVoiceTurnInstruction(input: {
+  instruction: string;
+  distanceMetres: string;
+  hasArrived: boolean;
+  destinationLabel: string;
+  lang: 'en' | 'ta';
+}): string {
+  const distNum = Math.max(0, Math.round(Number(input.distanceMetres) || 0));
+  if (input.hasArrived) {
+    return input.lang === 'ta'
+      ? `${input.destinationLabel} அருகே வந்துவிட்டீர்கள். பாதுகாப்பாக உள்ளீர்கள்.`
+      : `You have arrived near ${input.destinationLabel}. Stay safe.`;
+  }
+  const distText =
+    distNum >= 1000
+      ? `${new Decimal(distNum).div(1000).toDecimalPlaces(1, Decimal.ROUND_HALF_EVEN).toFixed(1)} kilometres`
+      : `${distNum} metres`;
+  if (input.lang === 'ta') {
+    return `அடுத்த ${distNum} மீட்டரில்: ${input.instruction}`;
+  }
+  return `In ${distText}, ${input.instruction}`;
+}
+
+/**
+ * Parses and validates `?track=<token>` from a URL search string.
+ */
+export function parseGuardianTrackParam(search: string): string | null {
+  try {
+    const params = new URLSearchParams(search);
+    const raw = params.get('track')?.trim() ?? '';
+    if (!/^[a-zA-Z0-9_-]{24,64}$/.test(raw)) return null;
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Builds a real shareable guardian tracking link for any origin (`https://domain/?track=<token>`).
+ */
+export function buildGuardianTrackingUrl(baseOriginAndPath: string, token: string): string {
+  const cleanBase = baseOriginAndPath.split('?')[0].split('#')[0];
+  return `${cleanBase}?track=${encodeURIComponent(token)}`;
+}
+
+/**
+ * Sanitizes an emergency phone number for WhatsApp (`wa.me`) links.
+ * Defaults 10-digit Indian mobile numbers to +91 country code.
+ */
+export function sanitizePhoneForWhatsApp(rawPhone: string): string {
+  const digits = rawPhone.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 10 && /^[6-9]/.test(digits)) {
+    return `91${digits}`;
+  }
+  if (digits.startsWith('0') && digits.length === 11 && /^0[6-9]/.test(digits)) {
+    return `91${digits.slice(1)}`;
+  }
+  return digits.slice(0, 15);
+}
+
+/**
+ * Builds a standardized, PII-minimal emergency check-in message with live coordinates
+ * and real-time guardian tracking link.
+ */
+export function buildEmergencyAlertMessage(input: {
+  walkerLabel: string;
+  originLabel: string;
+  destinationLabel: string;
+  coordinates: LatLng;
+  guardianTrackingUrl?: string | null;
+  reason: 'prolonged_stop' | 'voice_sos' | 'manual_checkin';
+}): string {
+  const reasonLabel =
+    input.reason === 'voice_sos'
+      ? 'Voice SOS triggered'
+      : input.reason === 'prolonged_stop'
+        ? 'Unanswered 4-minute stop check-in'
+        : 'Safety check-in alert';
+  const coords = `${input.coordinates.lat.toFixed(5)}, ${input.coordinates.lng.toFixed(5)}`;
+  const mapPin = `https://www.openstreetmap.org/?mlat=${input.coordinates.lat.toFixed(6)}&mlon=${input.coordinates.lng.toFixed(6)}#map=17/${input.coordinates.lat.toFixed(6)}/${input.coordinates.lng.toFixed(6)}`;
+  const liveLinkLine = input.guardianTrackingUrl
+    ? `Live tracker: ${input.guardianTrackingUrl}`
+    : `Location pin: ${mapPin}`;
+  return `NIGHTMAPS SOS (${reasonLabel}) — ${input.walkerLabel || 'Commuter'} walking from ${input.originLabel} to ${input.destinationLabel}. Live GPS: ${coords}. ${liveLinkLine}`;
+}
+
+/**
+ * Builds a safe one-tap WhatsApp prefilled emergency message link (`https://wa.me/...`).
+ */
+export function buildWhatsAppAlertUrl(phone: string, message: string): string {
+  const cleanDigits = sanitizePhoneForWhatsApp(phone);
+  const encoded = encodeURIComponent(message);
+  return cleanDigits
+    ? `https://wa.me/${cleanDigits}?text=${encoded}`
+    : `https://wa.me/?text=${encoded}`;
+}
+
+/**
+ * Builds a safe one-tap SMS prefilled emergency message link (`sms:...`).
+ */
+export function buildSmsAlertUrl(phone: string, message: string): string {
+  const clean = phone.replace(/[^+\d]/g, '').slice(0, 16);
+  return `sms:${clean}?body=${encodeURIComponent(message)}`;
 }
 
 export interface RawGroundingChunkLike {
@@ -190,7 +318,7 @@ export interface RawGroundingChunkLike {
 }
 
 /**
- * Extracts, sanitizes, and deduplicates Google Maps Grounding source links and review snippets
+ * Extracts, sanitizes, and deduplicates Maps Grounding source links and review snippets
  * from Gemini API `groundingMetadata.groundingChunks`.
  */
 export function extractGroundedMapsSources(chunks: RawGroundingChunkLike[] | null | undefined): {

@@ -2,10 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { CommuterRouteStep } from './commuterRouting';
 import {
+  buildEmergencyAlertMessage,
+  buildGuardianTrackingUrl,
+  buildSmsAlertUrl,
+  buildWhatsAppAlertUrl,
   computeBearingDegrees,
   evaluateLiveWalkGuidance,
   extractGroundedMapsSources,
+  formatVoiceTurnInstruction,
   isSafeHttpUri,
+  parseGuardianTrackParam,
+  sanitizePhoneForWhatsApp,
+  shouldAutoReroute,
 } from './liveWalkGuidance';
 
 test('computeBearingDegrees returns accurate cardinal compass bearings', () => {
@@ -148,3 +156,92 @@ test('extractGroundedMapsSources sanitizes unsafe URIs, deduplicates places, and
   assert.equal(out.reviewSnippets.length, 1);
   assert.equal(out.reviewSnippets[0].uri, 'https://maps.google.com/?cid=111&review=1');
 });
+
+test('shouldAutoReroute enforces 30s cooldown, GPS active state, and arrival guard', () => {
+  assert.equal(
+    shouldAutoReroute({
+      isOffRoute: true,
+      hasArrived: false,
+      gpsTrackingActive: true,
+      lastRerouteAtMs: 0,
+      nowMs: 60_000,
+    }),
+    true,
+  );
+  // Blocked during cooldown
+  assert.equal(
+    shouldAutoReroute({
+      isOffRoute: true,
+      hasArrived: false,
+      gpsTrackingActive: true,
+      lastRerouteAtMs: 50_000,
+      nowMs: 60_000,
+      cooldownMs: 30_000,
+    }),
+    false,
+  );
+  // Blocked when arrived or GPS inactive
+  assert.equal(
+    shouldAutoReroute({
+      isOffRoute: true,
+      hasArrived: true,
+      gpsTrackingActive: true,
+      lastRerouteAtMs: 0,
+      nowMs: 60_000,
+    }),
+    false,
+  );
+});
+
+test('guardian tracking URL parsing and WhatsApp/SMS alert builders sanitize inputs cleanly', () => {
+  const validToken = 'AbCdEfGhIjKlMnOpQrStUvWx12345678';
+  assert.equal(parseGuardianTrackParam(`?track=${validToken}`), validToken);
+  assert.equal(parseGuardianTrackParam('?track=too-short'), null);
+  assert.equal(parseGuardianTrackParam('?track=bad$chars!123456789012345678'), null);
+
+  const trackUrl = buildGuardianTrackingUrl('https://nightmaps.in/', validToken);
+  assert.equal(trackUrl, `https://nightmaps.in/?track=${validToken}`);
+
+  assert.equal(sanitizePhoneForWhatsApp('98401 23456'), '919840123456');
+  assert.equal(sanitizePhoneForWhatsApp('09840123456'), '919840123456');
+  assert.equal(sanitizePhoneForWhatsApp('+91 98401-23456'), '919840123456');
+  assert.equal(sanitizePhoneForWhatsApp(''), '');
+
+  const msg = buildEmergencyAlertMessage({
+    walkerLabel: 'Karthik',
+    originLabel: 'Anna University',
+    destinationLabel: 'Guindy Metro',
+    coordinates: { lat: 13.0111, lng: 80.2358 },
+    guardianTrackingUrl: trackUrl,
+    reason: 'prolonged_stop',
+  });
+  assert.match(msg, /NIGHTMAPS SOS/);
+  assert.match(msg, /13\.01110, 80\.23580/);
+  assert.ok(msg.includes(trackUrl));
+
+  const wa = buildWhatsAppAlertUrl('9840123456', msg);
+  assert.ok(wa.startsWith('https://wa.me/919840123456?text='));
+  const sms = buildSmsAlertUrl('+91 98401-23456', msg);
+  assert.ok(sms.startsWith('sms:+919840123456?body='));
+});
+
+test('formatVoiceTurnInstruction outputs concise English and Tamil turn prompts', () => {
+  const en = formatVoiceTurnInstruction({
+    instruction: 'Turn left onto Sardar Patel Road',
+    distanceMetres: '80',
+    hasArrived: false,
+    destinationLabel: 'Guindy Metro',
+    lang: 'en',
+  });
+  assert.equal(en, 'In 80 metres, Turn left onto Sardar Patel Road');
+
+  const ta = formatVoiceTurnInstruction({
+    instruction: 'Turn left onto Sardar Patel Road',
+    distanceMetres: '80',
+    hasArrived: false,
+    destinationLabel: 'Guindy Metro',
+    lang: 'ta',
+  });
+  assert.match(ta, /80 மீட்டரில்/);
+});
+

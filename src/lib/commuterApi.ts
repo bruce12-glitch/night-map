@@ -55,12 +55,16 @@ export interface UnifiedPlaceResult {
   provenance: DataProvenance;
 }
 
+export type GroundingMode = 'google_maps' | 'verified_local_directory';
+
 export interface AskMapsResult {
   answerMarkdown: string;
   places: GroundedMapPlaceLink[];
   reviewSnippets: GroundedReviewSnippet[];
   verifiedAtUtc: string;
-  groundedWithGoogleMaps: true;
+  groundedWithGoogleMaps: boolean;
+  groundingMode?: GroundingMode;
+  groundingNotice?: string;
 }
 
 export type LiveOpenStatusBadge = 'open_24h' | 'open_now' | 'closed' | 'verify_on_site';
@@ -72,7 +76,9 @@ export interface LiveOpenStatusResult {
   places: GroundedMapPlaceLink[];
   reviewSnippets: GroundedReviewSnippet[];
   verifiedAtUtc: string;
-  groundedWithGoogleMaps: true;
+  groundedWithGoogleMaps: boolean;
+  groundingMode?: GroundingMode;
+  groundingNotice?: string;
 }
 
 export interface CorridorContextResult {
@@ -80,7 +86,9 @@ export interface CorridorContextResult {
   places: GroundedMapPlaceLink[];
   reviewSnippets: GroundedReviewSnippet[];
   verifiedAtUtc: string;
-  groundedWithGoogleMaps: true;
+  groundedWithGoogleMaps: boolean;
+  groundingMode?: GroundingMode;
+  groundingNotice?: string;
 }
 
 export interface OsmRouteResponse {

@@ -31,6 +31,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidGuardianToken(token) {
+      return token is string && token.size() >= 24 && token.size() <= 64 && token.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -156,6 +160,44 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidGuardianSession(data) {
+      return data.keys().hasAll([
+          'ownerId', 'walkerLabel', 'originLabel', 'destinationLabel', 'status',
+          'currentLat', 'currentLng', 'destinationLat', 'destinationLng',
+          'remainingMetres', 'etaMinutes', 'currentStep', 'routePath',
+          'createdAt', 'updatedAt', 'expiresAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'walkerLabel', 'originLabel', 'destinationLabel', 'status',
+          'currentLat', 'currentLng', 'destinationLat', 'destinationLng',
+          'remainingMetres', 'etaMinutes', 'currentStep', 'routePath',
+          'createdAt', 'updatedAt', 'expiresAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.walkerLabel is string && data.walkerLabel.size() >= 1 && data.walkerLabel.size() <= 60
+        && data.originLabel is string && data.originLabel.size() >= 2 && data.originLabel.size() <= 120
+        && data.destinationLabel is string && data.destinationLabel.size() >= 2 && data.destinationLabel.size() <= 120
+        && data.status in ['active', 'sos_alert', 'arrived_safe']
+        && isValidLat(data.currentLat)
+        && isValidLng(data.currentLng)
+        && isValidLat(data.destinationLat)
+        && isValidLng(data.destinationLng)
+        && data.remainingMetres is number && data.remainingMetres >= 0 && data.remainingMetres <= 50000
+        && data.etaMinutes is number && data.etaMinutes >= 0 && data.etaMinutes <= 360
+        && data.currentStep is string && data.currentStep.size() <= 180
+        && data.routePath is list
+        && data.routePath.size() >= 2
+        && data.routePath.size() <= 60
+        && data.routePath[0] is map
+        && data.routePath[0].keys().hasAll(['lat', 'lng'])
+        && data.routePath[0].keys().hasOnly(['lat', 'lng'])
+        && isValidLat(data.routePath[0].lat)
+        && isValidLng(data.routePath[0].lng)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.expiresAt is timestamp;
+    }
+
     // --- Collection: admins (read-only self check; managed out-of-band) ---
     match /admins/{adminUid} {
       allow get: if isSignedIn() && isValidId(adminUid) && request.auth.uid == adminUid;
@@ -259,6 +301,59 @@ service cloud.firestore {
           (incoming().status in ['sos_alert', 'completed'] && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'currentLat', 'currentLng', 'updatedAt']))
         );
       allow delete: if false;
+    }
+
+    // --- Collection: guardianSessions (Time-limited unguessable token live tracking, zero PII) ---
+    match /guardianSessions/{token} {
+      allow get: if isValidGuardianToken(token) && (
+        existing().expiresAt > request.time ||
+        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidGuardianToken(token)
+        && isValidGuardianSession(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().expiresAt > request.time
+        && incoming().expiresAt <= request.time + duration.value(4, 'h');
+      allow update: if isVerifiedUser()
+        && isValidGuardianToken(token)
+        && isValidGuardianSession(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && existing().status != 'arrived_safe'
+            && (
+              // Action: Live GPS heartbeat or rerouted path update
+              (
+                incoming().status == existing().status
+                && incoming().expiresAt == existing().expiresAt
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'currentLat', 'currentLng', 'remainingMetres', 'etaMinutes', 'currentStep', 'routePath', 'updatedAt'
+                ])
+              ) ||
+              // Action: Escalate SOS or mark Arrived Safe (may shorten expiresAt)
+              (
+                incoming().status in ['sos_alert', 'arrived_safe']
+                && incoming().expiresAt <= existing().expiresAt
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'currentLat', 'currentLng', 'remainingMetres', 'etaMinutes', 'currentStep', 'expiresAt', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidGuardianToken(token)
+        && (existing().ownerId == request.auth.uid || isAdmin());
     }
 
     // --- Collection: communityReports (Moderator verification workflow) ---

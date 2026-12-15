@@ -361,9 +361,9 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
                 <p>{liveStatus.statusSummary}</p>
                 {liveStatus.places.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pt-0.5">
-                    {liveStatus.places.slice(0, 3).map((src) => (
+                    {liveStatus.places.slice(0, 3).map((src, idx) => (
                       <a
-                        key={src.uri}
+                        key={`${src.uri}-${idx}`}
                         href={src.uri}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -374,6 +374,11 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
                       </a>
                     ))}
                   </div>
+                )}
+                {liveStatus.groundingNotice && (
+                  <p className="text-[10.5px] text-[#5E6368] dark:text-[#9AA0A6] pt-0.5">
+                    {liveStatus.groundingNotice}
+                  </p>
                 )}
               </div>
             )}

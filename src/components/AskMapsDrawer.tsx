@@ -271,9 +271,9 @@ export const AskMapsDrawer: React.FC<AskMapsDrawerProps> = ({
                         Verified Place Sources
                       </div>
                       <div className="flex flex-wrap gap-1.5">
-                        {turn.result.places.map((p) => (
+                        {turn.result.places.map((p, idx) => (
                           <a
-                            key={p.uri}
+                            key={`${p.uri}-${idx}`}
                             href={p.uri}
                             target="_blank"
                             rel="noopener noreferrer"
@@ -317,12 +317,23 @@ export const AskMapsDrawer: React.FC<AskMapsDrawerProps> = ({
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between text-[10.5px] text-[#5E6368] dark:text-[#9AA0A6] pt-0.5">
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      Checked {new Date(turn.result.verifiedAtUtc).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                    </span>
-                    <span>Live Map Grounding</span>
+                  <div className="space-y-1 pt-0.5">
+                    <div className="flex items-center justify-between text-[10.5px] text-[#5E6368] dark:text-[#9AA0A6]">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        Checked {new Date(turn.result.verifiedAtUtc).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                      <span>
+                        {turn.result.groundingMode === 'verified_local_directory'
+                          ? 'Verified Chennai Directory'
+                          : 'Live Map Grounding'}
+                      </span>
+                    </div>
+                    {turn.result.groundingNotice && (
+                      <div className="text-[10.5px] text-[#5E6368] dark:text-[#9AA0A6] leading-snug">
+                        {turn.result.groundingNotice}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

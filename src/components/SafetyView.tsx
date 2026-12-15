@@ -13,6 +13,10 @@ import {
   Store,
 } from 'lucide-react';
 import type { NearbyInfrastructurePoint, WeatherAdvisory } from '../domain/commuterRouting';
+import {
+  filterActiveCommunityReports,
+  getReportExpiryInfo,
+} from '../domain/routeEnrichment';
 import type { LatLng } from '../domain/types';
 import {
   listAllReportsForModerator,
@@ -20,6 +24,7 @@ import {
   submitCommunityReport,
   type CommunityReportDoc,
   type ReportKind,
+  type ReportStatus,
 } from '../lib/firestoreService';
 import { formatUserFacingError } from '../lib/firebase';
 import { t, type Lang } from '../i18n/translations';
@@ -65,8 +70,12 @@ export const SafetyView: React.FC<SafetyViewProps> = ({
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [modQueue, setModQueue] = useState<CommunityReportDoc[]>([]);
+  const [modFilter, setModFilter] = useState<'all' | ReportStatus>('pending');
+  const [modNotesById, setModNotesById] = useState<Record<string, string>>({});
   const [modBusyId, setModBusyId] = useState<string | null>(null);
   const [modError, setModError] = useState<string | null>(null);
+
+  const activeVerifiedReports = filterActiveCommunityReports(verifiedReports);
 
   useEffect(() => {
     if (!gpsVerified) {
@@ -148,15 +157,22 @@ export const SafetyView: React.FC<SafetyViewProps> = ({
     setModBusyId(reportId);
     setModError(null);
     try {
+      const customNote = (modNotesById[reportId] ?? '').trim();
       await moderateCommunityReport(
         reportId,
         status,
-        status === 'verified'
-          ? 'Verified by Chennai Nightmaps moderator'
-          : status === 'resolved'
-            ? 'Condition reported cleared'
-            : 'Dismissed during review',
+        customNote ||
+          (status === 'verified'
+            ? 'Verified by Chennai Nightmaps moderator'
+            : status === 'resolved'
+              ? 'Condition reported cleared'
+              : 'Dismissed during review'),
       );
+      setModNotesById((prev) => {
+        const next = { ...prev };
+        delete next[reportId];
+        return next;
+      });
       const updated = await listAllReportsForModerator();
       setModQueue(updated);
       onReportsChanged();
@@ -166,6 +182,16 @@ export const SafetyView: React.FC<SafetyViewProps> = ({
       setModBusyId(null);
     }
   };
+
+  const modCounts = {
+    pending: modQueue.filter((r) => r.status === 'pending').length,
+    verified: modQueue.filter((r) => r.status === 'verified').length,
+    resolved: modQueue.filter((r) => r.status === 'resolved').length,
+    dismissed: modQueue.filter((r) => r.status === 'dismissed').length,
+    all: modQueue.length,
+  };
+  const filteredModQueue =
+    modFilter === 'all' ? modQueue : modQueue.filter((r) => r.status === modFilter);
 
   return (
     <div className="bg-white dark:bg-[#1F2022] text-[#1F1F1F] dark:text-[#E8EAED] divide-y divide-[#E3E8EC] dark:divide-[#3C4043] pb-24 md:pb-6">
@@ -319,96 +345,182 @@ export const SafetyView: React.FC<SafetyViewProps> = ({
 
       {/* Moderator Verification Dashboard */}
       {isModerator && (
-        <section className="px-4 py-4 space-y-3">
+        <section className="px-4 py-4 space-y-3" data-testid="moderator-dashboard">
           <div className="flex items-center justify-between">
             <h2 className="text-[14px] font-semibold text-[#1F1F1F] dark:text-[#E8EAED] flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-[#007B83] dark:text-[#56C8D0]" />
               {t(lang, 'moderationTitle')}
             </h2>
-            <span className="text-[12px] font-medium text-[#007B83] dark:text-[#56C8D0]">{modQueue.length} total</span>
+            <span className="text-[12px] font-medium text-[#007B83] dark:text-[#56C8D0] tabular-nums">
+              {modCounts.pending} pending · {modQueue.length} total
+            </span>
+          </div>
+
+          {/* Lifecycle Status Filter Tabs */}
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter moderation queue">
+            {(
+              [
+                { id: 'pending', label: `Pending (${modCounts.pending})` },
+                { id: 'verified', label: `Verified (${modCounts.verified})` },
+                { id: 'resolved', label: `Resolved (${modCounts.resolved})` },
+                { id: 'dismissed', label: `Dismissed (${modCounts.dismissed})` },
+                { id: 'all', label: `All (${modCounts.all})` },
+              ] as const
+            ).map((tab) => {
+              const active = modFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setModFilter(tab.id)}
+                  className={`h-7 px-2.5 rounded-full text-[11px] font-medium transition-colors ${
+                    active
+                      ? 'bg-[#007B83] text-white'
+                      : 'bg-[#F2F5F7] dark:bg-[#282A2D] text-[#5E6368] dark:text-[#9AA0A6] hover:bg-[#E3E8EC] dark:hover:bg-[#35373B]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
 
           {modError && (
             <p className="text-[12px] text-[#D93025] dark:text-[#F28B82]">{modError}</p>
           )}
 
-          {modQueue.length === 0 ? (
-            <p className="text-[12px] text-[#5E6368] dark:text-[#9AA0A6]">No community reports in queue.</p>
+          {filteredModQueue.length === 0 ? (
+            <p className="text-[12px] text-[#5E6368] dark:text-[#9AA0A6]">
+              No community reports in the {modFilter} queue.
+            </p>
           ) : (
             <div className="divide-y divide-[#E3E8EC] dark:divide-[#3C4043]">
-              {modQueue.map((rep) => (
-                <div key={rep.id} className="py-3 space-y-2">
-                  <div className="flex items-center justify-between gap-2 text-[12px]">
-                    <span className="font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
-                      {rep.areaName} · {rep.category.replace('_', ' ')}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-[#F2F5F7] dark:bg-[#282A2D] font-medium uppercase text-[10px] text-[#5E6368] dark:text-[#9AA0A6]">
-                      {rep.status}
-                    </span>
+              {filteredModQueue.map((rep) => {
+                const expiry = getReportExpiryInfo(rep);
+                return (
+                  <div key={rep.id} className="py-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[12px]">
+                      <span className="font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
+                        {rep.areaName} · {rep.category.replace(/_/g, ' ')}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {rep.status === 'verified' && expiry.isExpired && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#FEF7E0] dark:bg-[#F9AB00]/15 text-[#B06000] dark:text-[#FDD663] font-medium text-[10px]">
+                            Auto-expired
+                          </span>
+                        )}
+                        <span className="px-2 py-0.5 rounded-full bg-[#F2F5F7] dark:bg-[#282A2D] font-medium uppercase text-[10px] text-[#5E6368] dark:text-[#9AA0A6]">
+                          {rep.status}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-[12px] text-[#5E6368] dark:text-[#9AA0A6]">{rep.description}</p>
+                    <div className="text-[11px] text-[#80868B] flex flex-wrap gap-2 tabular-nums">
+                      <span>By {rep.authorLabel}</span>
+                      <span>·</span>
+                      <span>{rep.gpsVerified ? 'GPS verified' : 'Map pin'}</span>
+                      {expiry.remainingHours !== null && (
+                        <>
+                          <span>·</span>
+                          <span>
+                            {expiry.isExpired
+                              ? `TTL (${expiry.ttlHours}h) elapsed`
+                              : `Expires in ${expiry.remainingHours}h`}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    {rep.moderatorNote && (
+                      <p className="text-[11px] text-[#004F54] dark:text-[#8CE0E5] bg-[#F2F5F7] dark:bg-[#282A2D] rounded-lg px-2.5 py-1">
+                        Note: {rep.moderatorNote}
+                      </p>
+                    )}
+                    <input
+                      type="text"
+                      maxLength={240}
+                      value={modNotesById[rep.id] ?? ''}
+                      onChange={(e) =>
+                        setModNotesById((prev) => ({ ...prev, [rep.id]: e.target.value }))
+                      }
+                      placeholder="Optional moderator note (visible on review)"
+                      className="w-full h-8 rounded-lg bg-[#F2F5F7] dark:bg-[#282A2D] border border-[#DDE5E8] dark:border-[#3C4043] px-2.5 text-[11.5px] text-[#1F1F1F] dark:text-[#E8EAED] placeholder:text-[#5E6368] focus:outline-none focus:border-[#007B83]"
+                    />
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      {rep.status !== 'verified' && (
+                        <button
+                          type="button"
+                          disabled={modBusyId === rep.id}
+                          onClick={() => void handleModerate(rep.id, 'verified')}
+                          className="px-3 py-1 rounded-full bg-[#007B83] hover:bg-[#00636A] text-white text-[11px] font-medium"
+                        >
+                          {t(lang, 'approveVerify')}
+                        </button>
+                      )}
+                      {rep.status !== 'resolved' && (
+                        <button
+                          type="button"
+                          disabled={modBusyId === rep.id}
+                          onClick={() => void handleModerate(rep.id, 'resolved')}
+                          className="px-3 py-1 rounded-full bg-[#D3F0F4] text-[#004F54] text-[11px] font-medium"
+                        >
+                          {t(lang, 'resolveReport')}
+                        </button>
+                      )}
+                      {rep.status !== 'dismissed' && (
+                        <button
+                          type="button"
+                          disabled={modBusyId === rep.id}
+                          onClick={() => void handleModerate(rep.id, 'dismissed')}
+                          className="px-3 py-1 rounded-full border border-[#DDE5E8] dark:border-[#3C4043] text-[#5E6368] dark:text-[#9AA0A6] text-[11px] font-medium"
+                        >
+                          {t(lang, 'dismissReport')}
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <p className="text-[12px] text-[#5E6368] dark:text-[#9AA0A6]">{rep.description}</p>
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    {rep.status !== 'verified' && (
-                      <button
-                        type="button"
-                        disabled={modBusyId === rep.id}
-                        onClick={() => void handleModerate(rep.id, 'verified')}
-                        className="px-3 py-1 rounded-full bg-[#007B83] hover:bg-[#00636A] text-white text-[11px] font-medium"
-                      >
-                        {t(lang, 'approveVerify')}
-                      </button>
-                    )}
-                    {rep.status !== 'resolved' && (
-                      <button
-                        type="button"
-                        disabled={modBusyId === rep.id}
-                        onClick={() => void handleModerate(rep.id, 'resolved')}
-                        className="px-3 py-1 rounded-full bg-[#D3F0F4] text-[#004F54] text-[11px] font-medium"
-                      >
-                        {t(lang, 'resolveReport')}
-                      </button>
-                    )}
-                    {rep.status !== 'dismissed' && (
-                      <button
-                        type="button"
-                        disabled={modBusyId === rep.id}
-                        onClick={() => void handleModerate(rep.id, 'dismissed')}
-                        className="px-3 py-1 rounded-full border border-[#DDE5E8] dark:border-[#3C4043] text-[#5E6368] dark:text-[#9AA0A6] text-[11px] font-medium"
-                      >
-                        {t(lang, 'dismissReport')}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
       )}
 
-      {/* Verified Community Advisories */}
+      {/* Verified Community Advisories (auto-filters expired temporary advisories) */}
       <section className="px-4 py-4 space-y-2.5">
-        <h2 className="text-[14px] font-semibold text-[#1F1F1F] dark:text-[#E8EAED] flex items-center gap-1.5">
-          <AlertTriangle className="w-4 h-4 text-[#E8710A] dark:text-[#FDD663]" />
-          {t(lang, 'verifiedReportsTitle')}
-        </h2>
-        {verifiedReports.length === 0 ? (
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-[14px] font-semibold text-[#1F1F1F] dark:text-[#E8EAED] flex items-center gap-1.5">
+            <AlertTriangle className="w-4 h-4 text-[#E8710A] dark:text-[#FDD663]" />
+            {t(lang, 'verifiedReportsTitle')}
+          </h2>
+          {activeVerifiedReports.length > 0 && (
+            <span className="text-[11px] font-medium text-[#5E6368] dark:text-[#9AA0A6]">
+              {activeVerifiedReports.length} active
+            </span>
+          )}
+        </div>
+        {activeVerifiedReports.length === 0 ? (
           <p className="text-[12px] text-[#5E6368] dark:text-[#9AA0A6]">
             No active moderator-verified road closures or street advisories right now.
           </p>
         ) : (
           <div className="divide-y divide-[#E3E8EC] dark:divide-[#3C4043]">
-            {verifiedReports.map((r) => (
-              <div key={r.id} className="py-2.5 text-[12px] space-y-0.5">
-                <div className="font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
-                  {r.areaName} · {r.category.replace('_', ' ')}
+            {activeVerifiedReports.map((r) => {
+              const expiry = getReportExpiryInfo(r);
+              return (
+                <div key={r.id} className="py-2.5 text-[12px] space-y-0.5">
+                  <div className="font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
+                    {r.areaName} · {r.category.replace(/_/g, ' ')}
+                  </div>
+                  <p className="text-[#5E6368] dark:text-[#9AA0A6]">{r.description}</p>
+                  <div className="text-[11px] text-[#80868B] tabular-nums">
+                    Moderator verified {r.gpsVerified ? '· GPS tagged' : ''}
+                    {expiry.remainingHours ? ` · Auto-expires in ${expiry.remainingHours}h` : ''}
+                  </div>
                 </div>
-                <p className="text-[#5E6368] dark:text-[#9AA0A6]">{r.description}</p>
-                <div className="text-[11px] text-[#80868B]">
-                  Moderator verified {r.gpsVerified ? '· GPS tagged' : ''}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

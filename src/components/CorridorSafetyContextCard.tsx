@@ -137,9 +137,9 @@ export const CorridorSafetyContextCard: React.FC<CorridorSafetyContextCardProps>
                     Referenced Nearby Places
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {context.places.slice(0, 6).map((p) => (
+                    {context.places.slice(0, 6).map((p, idx) => (
                       <a
-                        key={p.uri}
+                        key={`${p.uri}-${idx}`}
                         href={p.uri}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -153,22 +153,29 @@ export const CorridorSafetyContextCard: React.FC<CorridorSafetyContextCardProps>
                 </div>
               )}
 
-              <div className="flex items-center justify-between text-[10.5px] text-[#5E6368] dark:text-[#9AA0A6] pt-0.5">
-                <span>
-                  Verified{' '}
-                  {new Date(context.verifiedAtUtc).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void loadContext()}
-                  className="inline-flex items-center gap-1 font-semibold text-[#007B83] dark:text-[#56C8D0] hover:underline"
-                >
-                  <RefreshCw className="w-3 h-3" />
-                  Refresh
-                </button>
+              <div className="space-y-1 pt-0.5">
+                <div className="flex items-center justify-between text-[10.5px] text-[#5E6368] dark:text-[#9AA0A6]">
+                  <span>
+                    Verified{' '}
+                    {new Date(context.verifiedAtUtc).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void loadContext()}
+                    className="inline-flex items-center gap-1 font-semibold text-[#007B83] dark:text-[#56C8D0] hover:underline"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Refresh
+                  </button>
+                </div>
+                {context.groundingNotice && (
+                  <div className="text-[10.5px] text-[#5E6368] dark:text-[#9AA0A6] leading-snug">
+                    {context.groundingNotice}
+                  </div>
+                )}
               </div>
             </>
           )}

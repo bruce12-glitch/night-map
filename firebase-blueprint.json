@@ -315,6 +315,94 @@
         "lng",
         "createdAt"
       ]
+    },
+    "GuardianSession": {
+      "title": "GuardianSession",
+      "description": "Time-limited, unguessable-token live walk tracking session shared with a trusted guardian (zero PII).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "walkerLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "originLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "destinationLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "sos_alert", "arrived_safe"]
+        },
+        "currentLat": {
+          "type": "number"
+        },
+        "currentLng": {
+          "type": "number"
+        },
+        "destinationLat": {
+          "type": "number"
+        },
+        "destinationLng": {
+          "type": "number"
+        },
+        "remainingMetres": {
+          "type": "number"
+        },
+        "etaMinutes": {
+          "type": "number"
+        },
+        "currentStep": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "routePath": {
+          "type": "array",
+          "description": "Bounded walking route polyline (2 to 60 lat/lng vertices)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "walkerLabel",
+        "originLabel",
+        "destinationLabel",
+        "status",
+        "currentLat",
+        "currentLng",
+        "destinationLat",
+        "destinationLng",
+        "remainingMetres",
+        "etaMinutes",
+        "currentStep",
+        "routePath",
+        "createdAt",
+        "updatedAt",
+        "expiresAt"
+      ]
     }
   },
   "firestore": {
@@ -333,6 +421,10 @@
     "/liveJourneys/{journeyId}": {
       "schema": { "$ref": "#/entities/LiveJourney" },
       "description": "Active and completed GPS-monitored commuter walking journeys."
+    },
+    "/guardianSessions/{token}": {
+      "schema": { "$ref": "#/entities/GuardianSession" },
+      "description": "Unguessable time-limited live walk tracking links (get-only by exact token, list forbidden)."
     },
     "/communityReports/{reportId}": {
       "schema": { "$ref": "#/entities/CommunityReport" },

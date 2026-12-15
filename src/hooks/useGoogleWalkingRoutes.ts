@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Decimal from 'decimal.js';
 import { useMapsLibrary } from '@vis.gl/react-google-maps';
 import {
-  assessRouteAccessibility,
   classifyCommuterRoutes,
   distanceToPolylineMetres,
   type CommuterRouteCandidate,
@@ -10,6 +9,11 @@ import {
   type CommuterRouteStep,
   type NearbyInfrastructurePoint,
 } from '../domain/commuterRouting';
+import {
+  crossCheckRouteLightingAndAccessibility,
+  matchVerifiedReportsToPolyline,
+  type CommunityReportLike,
+} from '../domain/routeEnrichment';
 import type { LatLng } from '../domain/types';
 
 Decimal.set({ rounding: Decimal.ROUND_HALF_EVEN });
@@ -76,6 +80,15 @@ function scoreSupportAlongPolyline(
   return { nearbyPolice, nearbyHospitals, nearbyPharmacies, nearbyOpen24h };
 }
 
+interface RawComputedWalkRoute {
+  id: string;
+  geometry: LatLng[];
+  distanceMetres: string;
+  durationSeconds: number;
+  steps: CommuterRouteStep[];
+  verifiedAtUtc: string;
+}
+
 type ComputeRoutesPromise = ReturnType<typeof google.maps.routes.Route.computeRoutes>;
 
 interface UseGoogleWalkingRoutesResult {
@@ -85,10 +98,10 @@ interface UseGoogleWalkingRoutesResult {
 }
 
 /**
- * Modern Google Routes API hook using `routesLib.Route.computeRoutes()` (Zero legacy DirectionsService).
- * Follows strict React guardrails: primitive requestKey, shared inFlightRef, latched lastFetchedKeyRef,
- * zero auto-retry on errors, and Tier 2 quota detection.
- * Docs: https://developers.google.com/maps/documentation/javascript/routes?utm_campaign=gmp_mcp_codeassist_v1_aistudio
+ * Modern Routes API hook using `routesLib.Route.computeRoutes()`.
+ * Decouples route geometry fetching from reactive infrastructure/hazard/accessibility scoring
+ * so async `/api/v1/infrastructure` and Firestore `verifiedReports` updates immediately
+ * re-score support counts and hazard warnings without re-calling the Routes API.
  */
 export function useGoogleWalkingRoutes(input: {
   origin: LatLng;
@@ -96,16 +109,16 @@ export function useGoogleWalkingRoutes(input: {
   preferStepFree: boolean;
   enabled: boolean;
   infrastructure: NearbyInfrastructurePoint[];
+  verifiedReports?: CommunityReportLike[];
+  osmReferenceRoutes?: CommuterRouteRecommendation[];
 }): UseGoogleWalkingRoutesResult {
   const routesLib = useMapsLibrary('routes');
-  const [routes, setRoutes] = useState<CommuterRouteRecommendation[] | null>(null);
+  const [rawRoutes, setRawRoutes] = useState<RawComputedWalkRoute[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const lastFetchedKeyRef = useRef<string | null>(null);
   const inFlightRef = useRef<{ key: string; promise: ComputeRoutesPromise } | null>(null);
-  const infraRef = useRef<NearbyInfrastructurePoint[]>(input.infrastructure);
-  infraRef.current = input.infrastructure;
 
   const originLat = input.origin.lat.toFixed(5);
   const originLng = input.origin.lng.toFixed(5);
@@ -116,7 +129,7 @@ export function useGoogleWalkingRoutes(input: {
 
   useEffect(() => {
     if (!enabled) {
-      setRoutes(null);
+      setRawRoutes(null);
       setLoading(false);
       setError(null);
       return;
@@ -127,7 +140,7 @@ export function useGoogleWalkingRoutes(input: {
       return;
     }
 
-    const requestKey = `${originLat},${originLng}->${destLat},${destLng}|sf:${preferStepFree ? 1 : 0}`;
+    const requestKey = `${originLat},${originLng}->${destLat},${destLng}`;
     if (lastFetchedKeyRef.current === requestKey) {
       return;
     }
@@ -161,15 +174,15 @@ export function useGoogleWalkingRoutes(input: {
         lastFetchedKeyRef.current = requestKey;
         setLoading(false);
 
-        const rawRoutes = response?.routes ?? [];
-        if (rawRoutes.length === 0) {
-          setRoutes(null);
+        const apiRoutes = response?.routes ?? [];
+        if (apiRoutes.length === 0) {
+          setRawRoutes(null);
           setError('No walking route found for these locations.');
           return;
         }
 
         const verifiedAtUtc = new Date().toISOString();
-        const candidates: CommuterRouteCandidate[] = rawRoutes.map((r, idx) => {
+        const parsed: RawComputedWalkRoute[] = apiRoutes.map((r, idx) => {
           const pathPts: LatLng[] = [];
           const rawPath = (r as unknown as { path?: Array<google.maps.LatLng | google.maps.LatLngLiteral> }).path;
           if (Array.isArray(rawPath)) {
@@ -180,10 +193,6 @@ export function useGoogleWalkingRoutes(input: {
           }
 
           const steps: CommuterRouteStep[] = [];
-          let litMetres = new Decimal(0);
-          let unlitMetres = new Decimal(0);
-          let unknownMetres = new Decimal(0);
-
           const legs = (r as unknown as {
             legs?: Array<{
               steps?: Array<{
@@ -199,9 +208,10 @@ export function useGoogleWalkingRoutes(input: {
 
           for (const leg of legs) {
             for (const st of leg.steps ?? []) {
-              const distNum = typeof st.distanceMeters === 'number' && Number.isFinite(st.distanceMeters)
-                ? st.distanceMeters
-                : 0;
+              const distNum =
+                typeof st.distanceMeters === 'number' && Number.isFinite(st.distanceMeters)
+                  ? st.distanceMeters
+                  : 0;
               const distDec = new Decimal(Math.max(0, distNum));
               const durationMin = Math.max(
                 1,
@@ -210,14 +220,13 @@ export function useGoogleWalkingRoutes(input: {
                   .toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN)
                   .toNumber(),
               );
-              const instruction = (st.instructions ?? 'Continue walking').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+              const instruction = (st.instructions ?? 'Continue walking')
+                .replace(/<[^>]*>/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
               const roadMatch = instruction.match(/\b(?:on|onto|toward|via)\s+([^,.;]+)/i);
               const roadName = roadMatch?.[1]?.trim() || 'Chennai pedestrian corridor';
               const litStatus = inferLitStatus(roadName, instruction);
-
-              if (litStatus === 'documented_lit') litMetres = litMetres.plus(distDec);
-              else if (litStatus === 'unlit') unlitMetres = unlitMetres.plus(distDec);
-              else unknownMetres = unknownMetres.plus(distDec);
 
               const startLoc = toLatLng(st.startLocation);
               const endLoc = toLatLng(st.endLocation);
@@ -261,32 +270,17 @@ export function useGoogleWalkingRoutes(input: {
               .toNumber(),
           );
 
-          const support = scoreSupportAlongPolyline(pathPts, infraRef.current);
-          const accessibility = assessRouteAccessibility(steps, 0, 0, false);
-
           return {
-            id: `google-walk-${idx + 1}`,
+            id: `live-walk-${idx + 1}`,
             geometry: pathPts,
             distanceMetres: totalDist.toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN).toFixed(0),
             durationSeconds: totalSec,
-            documentedLitMetres: litMetres.toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN).toFixed(0),
-            unlitMetres: unlitMetres.toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN).toFixed(0),
-            unknownLitMetres: unknownMetres.toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN).toFixed(0),
-            stepFreeFriendly: accessibility.status !== 'caution_stairs_or_barriers',
-            accessibility,
             steps,
-            ...support,
-            advisories: [],
-            provenance: {
-              source: 'Live Walking Directions',
-              lastVerifiedUtc: verifiedAtUtc,
-              reliability: 'official',
-            },
+            verifiedAtUtc,
           };
         });
 
-        const classified = classifyCommuterRoutes(candidates, { preferStepFree });
-        setRoutes(classified);
+        setRawRoutes(parsed);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -296,7 +290,7 @@ export function useGoogleWalkingRoutes(input: {
         // Latch request key to prevent infinite retry loops
         lastFetchedKeyRef.current = requestKey;
         setLoading(false);
-        setRoutes(null);
+        setRawRoutes(null);
         if (isQuotaError(err)) {
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
@@ -308,7 +302,58 @@ export function useGoogleWalkingRoutes(input: {
     return () => {
       cancelled = true;
     };
-  }, [enabled, routesLib, originLat, originLng, destLat, destLng, preferStepFree]);
+  }, [enabled, routesLib, originLat, originLng, destLat, destLng]);
+
+  // Reactive enrichment: immediately re-scores police/hospital/24h support, verified Firestore
+  // hazards, and Chennai stair/lighting cross-checks whenever infrastructure or reports update.
+  const routes = useMemo<CommuterRouteRecommendation[] | null>(() => {
+    if (!enabled || !rawRoutes || rawRoutes.length === 0) return null;
+
+    const nowMs = Date.now();
+    const candidates: CommuterRouteCandidate[] = rawRoutes.map((raw) => {
+      const support = scoreSupportAlongPolyline(raw.geometry, input.infrastructure);
+      const advisories = matchVerifiedReportsToPolyline(
+        raw.geometry,
+        input.verifiedReports ?? [],
+        nowMs,
+      );
+      const crossChecked = crossCheckRouteLightingAndAccessibility({
+        geometry: raw.geometry,
+        steps: raw.steps,
+        distanceMetres: raw.distanceMetres,
+        osmReferenceRoutes: input.osmReferenceRoutes,
+      });
+
+      return {
+        id: raw.id,
+        geometry: raw.geometry,
+        distanceMetres: raw.distanceMetres,
+        durationSeconds: raw.durationSeconds,
+        documentedLitMetres: crossChecked.documentedLitMetres,
+        unlitMetres: crossChecked.unlitMetres,
+        unknownLitMetres: crossChecked.unknownLitMetres,
+        stepFreeFriendly: crossChecked.accessibility.status !== 'caution_stairs_or_barriers',
+        accessibility: crossChecked.accessibility,
+        steps: crossChecked.steps,
+        ...support,
+        advisories,
+        provenance: {
+          source: 'Live Walking Directions',
+          lastVerifiedUtc: raw.verifiedAtUtc,
+          reliability: 'official',
+        },
+      };
+    });
+
+    return classifyCommuterRoutes(candidates, { preferStepFree });
+  }, [
+    enabled,
+    rawRoutes,
+    input.infrastructure,
+    input.verifiedReports,
+    input.osmReferenceRoutes,
+    preferStepFree,
+  ]);
 
   return { routes, loading, error };
 }
