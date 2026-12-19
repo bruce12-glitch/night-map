@@ -26,6 +26,7 @@ import type {
 } from '../lib/firestoreService';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { PWAInstallButton } from './PWAInstallButton';
+import { LegalModal, type LegalTab } from './LegalModal';
 import { t, type Lang } from '../i18n/translations';
 import type { LatLng } from '../domain/types';
 
@@ -92,6 +93,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [newAddress, setNewAddress] = useState('');
   const [addingPlace, setAddingPlace] = useState(false);
   const [placeError, setPlaceError] = useState<string | null>(null);
+  const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
 
   useEffect(() => {
     setContactName(emergencyContactName);
@@ -454,7 +456,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <p className="text-[11px] text-[#80868B] pt-2 border-t border-[#E3E8EC] dark:border-[#3C4043]">
           {t(lang, 'transitAttribution')}
         </p>
+        <div className="flex flex-wrap gap-3 pt-1 text-[11.5px] font-medium text-[#007B83] dark:text-[#56C8D0]">
+          <button type="button" onClick={() => setLegalTab('disclaimer')} className="hover:underline">
+            Safety Disclaimer
+          </button>
+          <button type="button" onClick={() => setLegalTab('privacy')} className="hover:underline">
+            Privacy Policy
+          </button>
+          <button type="button" onClick={() => setLegalTab('terms')} className="hover:underline">
+            Terms
+          </button>
+        </div>
       </section>
+      <LegalModal
+        open={legalTab !== null}
+        initialTab={legalTab ?? 'disclaimer'}
+        onClose={() => setLegalTab(null)}
+      />
     </div>
   );
 };

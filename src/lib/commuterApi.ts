@@ -109,7 +109,7 @@ export interface OsmRouteResponse {
   routes: CommuterRouteRecommendation[];
   weather: WeatherAdvisory;
   nearbyInfrastructure: NearbyInfrastructurePoint[];
-  engine: 'osrm_osm' | 'offline_estimate';
+  engine: 'valhalla' | 'osrm_fallback' | 'osrm_osm' | 'offline_estimate';
   fromOfflineCache?: boolean;
 }
 
@@ -257,22 +257,64 @@ export const commuterApi = {
     originName = 'Start',
     destinationName = 'Destination',
     preferStepFree = false,
+    hazards: Array<{
+      id: string;
+      category: 'streetlight_out' | 'road_closure' | 'flooding' | 'obstruction' | 'gathering_hazard' | 'unsafe_footpath';
+      areaName: string;
+      description: string;
+      lat: number;
+      lng: number;
+      gpsVerified: boolean;
+      status: 'pending' | 'verified' | 'resolved' | 'dismissed';
+      createdAt?: number | string;
+    }> = [],
   ): Promise<OsmRouteResponse> {
     const key = makeRouteKey(origin, destination, preferStepFree);
     try {
-      const res = await fetch('/api/v1/osm/route', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ origin, destination, preferStepFree }),
-      });
-      if (!res.ok) {
-        if (res.status >= 400 && res.status < 500) {
-          throw new Error('Could not calculate walking routes for those coordinates.');
+      let data: OsmRouteResponse | null = null;
+      // Prefer Phase 2 Valhalla endpoint (applies SunCalc twilight weights + hazard exclude_polygons, falls back to OSRM server-side)
+      try {
+        const vRes = await fetch('/api/v1/valhalla/route', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            origin,
+            destination,
+            preferStepFree,
+            ...(hazards.length > 0 ? { hazards: hazards.slice(0, 25) } : {}),
+          }),
+        });
+        if (vRes.ok) {
+          const vJson = (await vRes.json()) as Partial<OsmRouteResponse> & { engine?: string };
+          if (Array.isArray(vJson.routes) && vJson.routes.length > 0) {
+            data = {
+              routes: vJson.routes,
+              weather: vJson.weather as WeatherAdvisory,
+              nearbyInfrastructure: vJson.nearbyInfrastructure ?? [],
+              engine: (vJson.engine as OsmRouteResponse['engine']) ?? 'valhalla',
+            };
+          }
         }
-        throw new Error('Route fetch failed');
+      } catch {
+        // Fall through cleanly to /api/v1/osm/route
       }
-      const data = (await res.json()) as OsmRouteResponse;
-      if (data.engine === 'osrm_osm') {
+
+      if (!data) {
+        const res = await fetch('/api/v1/osm/route', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ origin, destination, preferStepFree }),
+        });
+        if (!res.ok) {
+          if (res.status >= 400 && res.status < 500) {
+            throw new Error('Could not calculate walking routes for those coordinates.');
+          }
+          throw new Error('Route fetch failed');
+        }
+        data = (await res.json()) as OsmRouteResponse;
+      }
+
+      if (data.engine === 'osrm_osm' || data.engine === 'valhalla' || data.engine === 'osrm_fallback') {
         saveRouteOffline(key, originName, destinationName, data);
       }
       return data;
@@ -485,5 +527,89 @@ export const commuterApi = {
       throw new Error(errData.message || 'Unable to fetch live corridor context.');
     }
     return (await res.json()) as CorridorContextResult;
+  },
+
+  async traceRoutePoints(points: LatLng[]): Promise<{
+    matched: boolean;
+    engine: 'valhalla_trace_route' | 'raw_fallback';
+    snappedPoints: LatLng[];
+  }> {
+    if (points.length < 2) {
+      return { matched: false, engine: 'raw_fallback', snappedPoints: points };
+    }
+    try {
+      const res = await fetch('/api/v1/valhalla/trace-route', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ points: points.slice(-60) }),
+      });
+      if (!res.ok) {
+        return { matched: false, engine: 'raw_fallback', snappedPoints: points };
+      }
+      return (await res.json()) as {
+        matched: boolean;
+        engine: 'valhalla_trace_route' | 'raw_fallback';
+        snappedPoints: LatLng[];
+      };
+    } catch {
+      return { matched: false, engine: 'raw_fallback', snappedPoints: points };
+    }
+  },
+
+  async fetchTransitPathways(input: {
+    stopId?: string;
+    stopName?: string;
+    signal?: AbortSignal;
+  }): Promise<{
+    stopId: string;
+    pathways: Array<{
+      pathwayId: string;
+      fromStopId: string;
+      toStopId: string;
+      pathwayMode: number;
+      isBidirectional: number;
+    }>;
+    cmrlCalendarExpired: boolean;
+    realtimeAvailable: boolean;
+  } | null> {
+    try {
+      let resolvedId = input.stopId?.trim() ?? '';
+      if (!/^(SRR|CMRL|MTC)-/.test(resolvedId) && input.stopName && input.stopName.trim().length >= 2) {
+        const cleanQuery = input.stopName.replace(/\s*\(.*?\)\s*/g, '').trim().slice(0, 60);
+        const searchRes = await fetch(
+          `/api/v1/transit/gtfs-stops?q=${encodeURIComponent(cleanQuery)}&feed=suburban&limit=1`,
+          input.signal ? { signal: input.signal } : undefined,
+        );
+        if (searchRes.ok) {
+          const sj = (await searchRes.json()) as { stops?: Array<{ stopId: string }> };
+          resolvedId = sj.stops?.[0]?.stopId ?? '';
+        }
+      }
+      if (!resolvedId || !/^[A-Za-z0-9_.:-]{1,80}$/.test(resolvedId)) return null;
+      const res = await fetch(
+        `/api/v1/transit/pathways?stopId=${encodeURIComponent(resolvedId)}`,
+        input.signal ? { signal: input.signal } : undefined,
+      );
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        stopId: string;
+        pathways?: Array<{
+          pathwayId: string;
+          fromStopId: string;
+          toStopId: string;
+          pathwayMode: number;
+          isBidirectional: number;
+        }>;
+        metadata?: { cmrl_calendar_expired?: string; realtime_available?: string };
+      };
+      return {
+        stopId: data.stopId,
+        pathways: data.pathways ?? [],
+        cmrlCalendarExpired: data.metadata?.cmrl_calendar_expired === '1',
+        realtimeAvailable: data.metadata?.realtime_available === '1',
+      };
+    } catch {
+      return null;
+    }
   },
 };

@@ -233,6 +233,7 @@ export async function computeValhallaPedestrianRoutes(input: {
 }): Promise<{
   routes: CommuterRouteRecommendation[];
   weather?: WeatherAdvisory;
+  nearbyInfrastructure: NearbyInfrastructurePoint[];
   engine: 'valhalla' | 'osrm_fallback';
   twilightPhase: string;
   lightingWeight: number;
@@ -279,6 +280,7 @@ export async function computeValhallaPedestrianRoutes(input: {
           });
           return {
             routes,
+            nearbyInfrastructure: CHENNAI_VERIFIED_INFRASTRUCTURE,
             engine: 'valhalla',
             twilightPhase: twilight.phase,
             lightingWeight: twilight.lightingWeight,
@@ -299,6 +301,7 @@ export async function computeValhallaPedestrianRoutes(input: {
   return {
     routes: osmFallback.routes,
     weather: osmFallback.weather,
+    nearbyInfrastructure: osmFallback.nearbyInfrastructure,
     engine: 'osrm_fallback',
     twilightPhase: twilight.phase,
     lightingWeight: twilight.lightingWeight,

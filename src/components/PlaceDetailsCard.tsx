@@ -98,7 +98,37 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
   const [liveStatus, setLiveStatus] = useState<LiveOpenStatusResult | null>(null);
   const [liveStatusBusy, setLiveStatusBusy] = useState(false);
   const [liveStatusError, setLiveStatusError] = useState<string | null>(null);
+  const [pathwayInfo, setPathwayInfo] = useState<{
+    stopId: string;
+    count: number;
+    cmrlCalendarExpired: boolean;
+    realtimeAvailable: boolean;
+  } | null>(null);
   const timersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    if (place.category !== 'transit') {
+      setPathwayInfo(null);
+      return;
+    }
+    const controller = new AbortController();
+    void commuterApi
+      .fetchTransitPathways({
+        stopId: place.id,
+        stopName: place.name,
+        signal: controller.signal,
+      })
+      .then((res) => {
+        if (!res || controller.signal.aborted) return;
+        setPathwayInfo({
+          stopId: res.stopId,
+          count: res.pathways.length,
+          cmrlCalendarExpired: res.cmrlCalendarExpired,
+          realtimeAvailable: res.realtimeAvailable,
+        });
+      });
+    return () => controller.abort();
+  }, [place.id, place.name, place.category]);
 
   useEffect(() => {
     return () => {
@@ -648,6 +678,20 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
                   <span>Open in Maps</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
+              )}
+              {pathwayInfo && (
+                <div className="pt-1 text-[11px] text-[#5E6368] dark:text-[#9AA0A6]">
+                  <span className="font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
+                    Station pathways ({pathwayInfo.stopId}):
+                  </span>{' '}
+                  {pathwayInfo.count > 0
+                    ? `${pathwayInfo.count} entrance/platform link(s)`
+                    : 'No pathway links recorded'}
+                  {pathwayInfo.cmrlCalendarExpired
+                    ? ' · CMRL calendar expired 2021-12-31 (structural only)'
+                    : ''}
+                  {!pathwayInfo.realtimeAvailable ? ' · No live vehicle feed' : ''}
+                </div>
               )}
             </div>
           </div>

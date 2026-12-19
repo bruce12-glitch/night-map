@@ -561,13 +561,39 @@ export default function App() {
     handleRequestGps(false, true);
   }, [handleRequestGps]);
 
-  // Fetch real OpenStreetMap pedestrian routes whenever origin, destination, or step-free preference changes
+  // Fetch walking routes via Valhalla (when VALHALLA_URL configured, applying hazard exclude_polygons) with OSRM fallback
+  const activeHazardPayload = useMemo(
+    () =>
+      filterActiveCommunityReports(verifiedReports)
+        .slice(0, 25)
+        .map((r) => ({
+          id: r.id,
+          category: r.category,
+          areaName: r.areaName,
+          description: r.description,
+          lat: r.lat,
+          lng: r.lng,
+          gpsVerified: r.gpsVerified,
+          status: r.status,
+          createdAt: r.createdAt?.toMillis?.() ?? undefined,
+        })),
+    [verifiedReports],
+  );
+  const hazardSig = activeHazardPayload.map((h) => h.id).join(',');
+
   useEffect(() => {
     let cancelled = false;
     setRouteLoading(true);
     setRouteError(null);
     commuterApi
-      .fetchRoutes(origin.position, destination.position, origin.label, destination.label, preferStepFree)
+      .fetchRoutes(
+        origin.position,
+        destination.position,
+        origin.label,
+        destination.label,
+        preferStepFree,
+        activeHazardPayload,
+      )
       .then((res) => {
         if (cancelled) return;
         setRoutes(res.routes);
@@ -593,6 +619,7 @@ export default function App() {
     destination.position.lat,
     destination.position.lng,
     preferStepFree,
+    hazardSig,
   ]);
 
   // Load nearby student places whenever a Nearby Explorer category or search anchor is active

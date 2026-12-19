@@ -21,7 +21,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { CommuterRouteRecommendation } from '../domain/commuterRouting';
+import { distanceToPolylineMetres, type CommuterRouteRecommendation } from '../domain/commuterRouting';
 import {
   buildEmergencyAlertMessage,
   buildGuardianTrackingUrl,
@@ -36,6 +36,7 @@ import { matchVoiceEmergencyCommand } from '../domain/safety';
 import type { LatLng } from '../domain/types';
 import type { Lang } from '../i18n/translations';
 import { copyTextWithFallback } from '../lib/clipboard';
+import { commuterApi } from '../lib/commuterApi';
 import {
   createGuardianSession,
   finishGuardianSession,
@@ -154,6 +155,7 @@ export const LiveWalkHud: React.FC<LiveWalkHudProps> = ({
   const [serverSmsNote, setServerSmsNote] = useState<string | null>(null);
 
   const lastMovePosRef = useRef<LatLng>(userGps ?? origin.position);
+  const recentGpsTrailRef = useRef<LatLng[]>(userGps ? [userGps] : [origin.position]);
   const lastMoveAtRef = useRef<number>(Date.now());
   const watchIdRef = useRef<number | null>(null);
   const lastRerouteAtRef = useRef<number>(0);
@@ -240,6 +242,7 @@ export const LiveWalkHud: React.FC<LiveWalkHudProps> = ({
         setLivePos(next);
         setGpsStatus('tracking');
         onUpdateUserGpsRef.current(next);
+        recentGpsTrailRef.current = [...recentGpsTrailRef.current.slice(-5), next];
 
         const dLat = Math.abs(next.lat - lastMovePosRef.current.lat);
         const dLng = Math.abs(next.lng - lastMovePosRef.current.lng);
@@ -284,7 +287,7 @@ export const LiveWalkHud: React.FC<LiveWalkHudProps> = ({
     }
   }, [guidance.activeStepIndex, manualStepIndex]);
 
-  // Automatic off-route (> 90 m) rerouting with 30s cooldown
+  // Automatic off-route rerouting with 30s cooldown & Valhalla /trace_route GPS map-matching guard
   useEffect(() => {
     const nowMs = Date.now();
     if (
@@ -297,13 +300,32 @@ export const LiveWalkHud: React.FC<LiveWalkHudProps> = ({
         cooldownMs: 30_000,
       })
     ) {
+      let cancelled = false;
+      let hideTimer: number | null = null;
       lastRerouteAtRef.current = nowMs;
-      setReroutingNotice('Off route detected (> 90 m) — recalculating walking route...');
-      onRerouteRef.current(livePos);
-      const t = window.setTimeout(() => setReroutingNotice(null), 5000);
-      return () => window.clearTimeout(t);
+      const trail = [...recentGpsTrailRef.current];
+      void commuterApi.traceRoutePoints(trail).then((traced) => {
+        if (cancelled) return;
+        const effectivePos =
+          traced.matched && traced.snappedPoints.length > 0
+            ? traced.snappedPoints[traced.snappedPoints.length - 1]
+            : livePos;
+        if (traced.matched && route.geometry.length >= 2) {
+          const snappedDrift = distanceToPolylineMetres(effectivePos, route.geometry).toNumber();
+          if (snappedDrift <= 120) {
+            return;
+          }
+        }
+        setReroutingNotice('Off route detected (> 90 m) — recalculating walking route...');
+        onRerouteRef.current(effectivePos);
+        hideTimer = window.setTimeout(() => setReroutingNotice(null), 5000);
+      });
+      return () => {
+        cancelled = true;
+        if (hideTimer !== null) window.clearTimeout(hideTimer);
+      };
     }
-  }, [guidance.isOffRoute, guidance.hasArrived, gpsStatus, livePos.lat, livePos.lng]);
+  }, [guidance.isOffRoute, guidance.hasArrived, gpsStatus, livePos.lat, livePos.lng, route.geometry]);
 
   // Eyes-Free Voice Turn-by-Turn Navigation (Web Speech Synthesis)
   useEffect(() => {
