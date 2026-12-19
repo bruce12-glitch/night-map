@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { openTransit } from './integration/transit.mjs';
+import { openGtfsV2 } from './integration/gtfs-v2.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Decimal from 'decimal.js';
@@ -426,6 +427,28 @@ async function startServer() {
       return;
     }
     directory.handler(req, res);
+  });
+
+  // Companion read-only GTFS v0.2.0 directory (6,542 stops, 2,076 Suburban Rail pathways; CMRL calendar expired 2021-12-31).
+  let gtfsV2: ReturnType<typeof openGtfsV2> | null = null;
+  try {
+    gtfsV2 = openGtfsV2();
+  } catch (err) {
+    console.error('GTFS v2 SQLite directory could not be initialized:', err);
+  }
+  app.get('/api/v1/transit/pathways', proxyRateLimit, (req: Request, res: Response) => {
+    if (!gtfsV2) {
+      res.status(503).json({ error: 'GTFS v2 pathways directory unavailable' });
+      return;
+    }
+    gtfsV2.handlerPathways(req, res);
+  });
+  app.get('/api/v1/transit/gtfs-stops', proxyRateLimit, (req: Request, res: Response) => {
+    if (!gtfsV2) {
+      res.status(503).json({ error: 'GTFS v2 stops directory unavailable' });
+      return;
+    }
+    gtfsV2.handlerStops(req, res);
   });
 
   const transitVerifiedDate = directory?.meta?.retrieved
@@ -1706,6 +1729,7 @@ async function startServer() {
     httpServer.close(() => {
       try {
         directory?.close();
+        gtfsV2?.close();
       } catch {
         // Ignore close errors during exit
       }

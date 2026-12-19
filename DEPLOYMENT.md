@@ -2,13 +2,18 @@
 
 Checklist for deploying **Chennai NightWalk** outside AI Studio onto a production server.
 
-## 1. What Stays the Same Automatically
+## 1. Your Own Accounts, Keys & Deployment Setup (Required Outside AI Studio)
+
+- **Maps & Street View keys:** Plug in your own billing-enabled `VITE_GOOGLE_MAPS_API_KEY` and `VITE_GOOGLE_MAPS_MAP_ID` at **build time** (before `npm run build`) for watermark-free Live Map rendering, Places Autocomplete, Routes API walking directions, and 360° Street View. Without billing-enabled Maps keys, the app falls back to Leaflet + OpenStreetMap mode and Street View displays watermarked or fails.
+- **AI key with billing/quota:** Set your own billing-enabled `GEMINI_API_KEY` on the server so **Ask Maps Q&A**, **Live Open-Now checks**, **Corridor Context**, and **Safety News** do not hit free-tier `429` quota limits (if omitted or exhausted, grounding falls back to the verified local Chennai directory where supported).
+
+## 2. What Stays the Same Automatically
 
 - **Full UI, PWA, Bilingual EN/TA & Live Walk HUD:** All frontend screens (`Explore`, `Contribute`, `Journeys`, `Safety`, `Profile`), accessibility toggles (`Step-free route`), share links, and offline Service Worker caching work identically.
-- **OSM Offline Map & Chennai Transit Directory:** The Leaflet + OpenStreetMap fallback map (`src/components/CommuterMap.tsx`), server-side OSRM walking directions (`src/server/osmService.ts`), Chennai verified hospitals/police infrastructure (`src/server/chennaiVerifiedData.ts`), weather/Overpass overlays (`src/server/mapOverlays.ts`), and bundled read-only SQLite transit directory (`data/chennai-transit.sqlite` via `integration/transit.mjs`) work anywhere with no paid API keys.
+- **OSM Offline Map & Chennai Transit Directory:** The Leaflet + OpenStreetMap fallback map (`src/components/CommuterMap.tsx`), MapLibre GL JS + Protomaps `.pmtiles` vector map (`src/components/MapLibreCommuterMap.tsx`, configured via optional `VITE_PMTILES_URL` and `VITE_MAP_ENGINE`), server-side OSRM walking directions (`src/server/osmService.ts`), Chennai verified hospitals/police infrastructure (`src/server/chennaiVerifiedData.ts`), weather/Overpass overlays (`src/server/mapOverlays.ts`), bundled read-only SQLite transit directory (`data/chennai-transit.sqlite`, 4,376 pilot-indexed places), and companion GTFS v0.2.0 directory (`data/chennai-gtfs-v2.sqlite` from `ungalsoththu/ChennaiGTFS`: 6,542 stops, 5,402 routes, 2,076 Suburban Rail `pathways.txt` rows; **CMRL calendar ended `2021-12-31` so structural-only, and zero live GTFS-RT**) work anywhere with no paid API keys.
 - **Firebase Auth & Firestore Sync:** Saved places, emergency contacts, and user-scoped data keep working while your Firebase project remains active (with your production domain added to Firebase Auth Authorized Domains below).
 
-## 2. What Stops Working or Changes Without Reconfiguration
+## 3. What Stops Working or Changes Without Reconfiguration
 
 - **Google Maps Canvas, Places Autocomplete, Routes API & 360° Street View:**
   - When configured (`VITE_GOOGLE_MAPS_API_KEY`), `GoogleCommuterMap.tsx`, `useGooglePlaceAutocomplete.ts`, `useGoogleWalkingRoutes.ts`, and `StreetViewModal.tsx` use the Maps JS API, Places API (New), Routes API, and Street View API (with `DEMO_MAP_ID` fallback unless `VITE_GOOGLE_MAPS_MAP_ID` is set).
@@ -25,7 +30,7 @@ Checklist for deploying **Chennai NightWalk** outside AI Studio onto a productio
   - If an unanswered 60-second check-in countdown reaches `0s`, the server can automatically dispatch a real SMS via **Twilio** (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`) or **MSG91** (`MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID`).
   - When those keys are omitted, the endpoint honestly returns `{ configured: false }` and the Live Walk HUD prompts one-tap prefilled **WhatsApp** (`wa.me`) and **SMS** (`sms:`) alerts instead.
 
-## 3. Production Server Checklist
+## 4. Production Server Checklist
 
 1. **Set server environment variables:**
    - `NODE_ENV=production`

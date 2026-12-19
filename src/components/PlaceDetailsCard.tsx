@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { haversineMetres } from '../domain/commuterRouting';
+import { encodeDigipin } from '../domain/digipin';
 import { isSafeHttpUri } from '../domain/liveWalkGuidance';
 import { buildPlaceShareUrl } from '../domain/shareLinks';
 import type { LatLng } from '../domain/types';
@@ -632,6 +633,10 @@ export const PlaceDetailsCard: React.FC<PlaceDetailsCardProps> = ({
               </div>
               <div className="tabular-nums opacity-80">
                 {place.lat.toFixed(5)}, {place.lng.toFixed(5)}
+                {(() => {
+                  const digipin = encodeDigipin(place.lat, place.lng);
+                  return digipin ? ` · DIGIPIN ${digipin}` : '';
+                })()}
               </div>
               {isSafeHttpUri(place.googleMapsUri) && (
                 <a

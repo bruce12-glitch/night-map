@@ -77,6 +77,7 @@ import {
   type SavedPlaceDoc,
   type ThemePreference,
 } from './lib/firestoreService';
+import { isWebGLSupported } from './domain/vectorMapStyle';
 import { useGoogleWalkingRoutes } from './hooks/useGoogleWalkingRoutes';
 import { AskMapsDrawer, type AskMapsPlaceContext } from './components/AskMapsDrawer';
 import { CommuterMap } from './components/CommuterMap';
@@ -92,6 +93,9 @@ import { StreetViewModal, type StreetViewTarget } from './components/StreetViewM
 
 const ContributeView = lazy(() =>
   import('./components/ContributeView').then((m) => ({ default: m.ContributeView })),
+);
+const MapLibreCommuterMap = lazy(() =>
+  import('./components/MapLibreCommuterMap').then((m) => ({ default: m.MapLibreCommuterMap })),
 );
 const JourneysView = lazy(() =>
   import('./components/JourneysView').then((m) => ({ default: m.JourneysView })),
@@ -236,6 +240,9 @@ export default function App() {
   // Google Maps Platform dual-engine state & Case A demo-key quota defense
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
   const [preferOfflineOsm, setPreferOfflineOsm] = useState(false);
+  const [mapLibreFallbackToLeaflet, setMapLibreFallbackToLeaflet] = useState(
+    () => (import.meta.env.VITE_MAP_ENGINE as string | undefined)?.trim().toLowerCase() === 'leaflet' || !isWebGLSupported(),
+  );
   const [googleRouteState, setGoogleRouteState] = useState<{
     routes: CommuterRouteRecommendation[] | null;
     loading: boolean;
@@ -1366,6 +1373,51 @@ export default function App() {
               onSearchThisArea={() => setNearbyAnchor(mapCenter)}
               hasActivePlaceFocus={Boolean(selectedPlace)}
             />
+          ) : !mapLibreFallbackToLeaflet ? (
+            <Suspense
+              fallback={
+                <div className="w-full h-full flex items-center justify-center bg-[#F2F5F7] dark:bg-[#181A1D] text-xs font-medium text-[#5E6368] dark:text-[#9AA0A6]">
+                  Loading vector map...
+                </div>
+              }
+            >
+              <MapLibreCommuterMap
+                theme={resolvedTheme}
+                lang={lang}
+                origin={origin}
+                destination={destination}
+                homePlace={homePlace}
+                userGps={userGps}
+                userGpsAccuracyMetres={userGpsAccuracy}
+                gpsFocusSeq={gpsFocusSeq}
+                gpsNotice={gpsNotice}
+                routes={routes}
+                selectedChoice={selectedChoice}
+                onSelectChoice={setSelectedChoice}
+                infrastructure={infrastructure}
+                nearbyPlaces={nearbyPlaces}
+                selectedPlace={selectedPlace?.id.startsWith('gplace-') ? null : selectedPlace}
+                onInspectPlace={handleInspectPlace}
+                verifiedReports={verifiedReports}
+                onRequestGps={() => handleRequestGps(false, false)}
+                gpsBusy={gpsBusy}
+                showPolice={showPolice}
+                showHospitals={showHospitals}
+                showPharmacies={showPharmacies}
+                onTogglePolice={setShowPolice}
+                onToggleHospitals={setShowHospitals}
+                onTogglePharmacies={setShowPharmacies}
+                onMapCenterChange={setMapCenter}
+                showSearchAreaButton={Boolean(
+                  nearbyCategory &&
+                    nearbyAnchor &&
+                    haversineMetres(mapCenter, nearbyAnchor).toNumber() > 350,
+                )}
+                onSearchThisArea={() => setNearbyAnchor(mapCenter)}
+                hasActivePlaceFocus={Boolean(selectedPlace)}
+                onFallbackToLeaflet={() => setMapLibreFallbackToLeaflet(true)}
+              />
+            </Suspense>
           ) : (
             <CommuterMap
               theme={resolvedTheme}

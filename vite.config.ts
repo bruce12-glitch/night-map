@@ -136,6 +136,7 @@ export default defineConfig(() => {
               { name: 'firebase-firestore', test: /node_modules[\\/]@firebase[\\/]firestore|node_modules[\\/]firebase[\\/]firestore/ },
               { name: 'firebase-auth', test: /node_modules[\\/]@firebase[\\/]auth|node_modules[\\/]firebase[\\/]auth|node_modules[\\/]@firebase[\\/]app|node_modules[\\/]firebase[\\/]app|node_modules[\\/]@firebase[\\/]util/ },
               { name: 'leaflet-vendor', test: /node_modules[\\/]leaflet/ },
+              { name: 'maplibre-vendor', test: /node_modules[\\/](maplibre-gl|pmtiles)/ },
               { name: 'google-maps-vendor', test: /node_modules[\\/]@vis\.gl[\\/]react-google-maps/ },
               { name: 'motion-vendor', test: /node_modules[\\/]motion/ },
             ],

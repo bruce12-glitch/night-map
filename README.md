@@ -11,9 +11,11 @@ Location-aware after-dark pedestrian routing, transit directory lookup, verified
 
 ```bash
 npm install
-cp .env.example .env   # optional: add GEMINI_API_KEY / VITE_GOOGLE_MAPS_API_KEY
+cp .env.example .env   # optional: add GEMINI_API_KEY, VITE_GOOGLE_MAPS_API_KEY, VITE_GOOGLE_MAPS_MAP_ID
 npm run dev            # starts Express API + Vite dev server on http://localhost:3000
 ```
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for production environment variables, billing-enabled Google Maps/Gemini setup, Firebase Authorized Domains, and stateless hosting notes.
 
 ## Available Scripts
 

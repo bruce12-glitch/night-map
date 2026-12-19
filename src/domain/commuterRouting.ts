@@ -1,4 +1,5 @@
 import Decimal from 'decimal.js';
+import { getChennaiTwilightState } from './twilight';
 import type { LatLng } from './types';
 
 Decimal.set({ rounding: Decimal.ROUND_HALF_EVEN });
@@ -214,10 +215,7 @@ export function distanceToPolylineMetres(point: LatLng, polyline: LatLng[]): Dec
  * After dark: 18:15 to 05:59 IST -> 'dark'; Daylight: 06:00 to 18:14 IST -> 'light'.
  */
 export function resolveAutoTheme(now: Date = new Date()): 'dark' | 'light' {
-  const istMinutesOfDay = (now.getUTCHours() * 60 + now.getUTCMinutes() + 330) % 1440;
-  const sunsetMinutes = 18 * 60 + 15; // 18:15 IST
-  const sunriseMinutes = 6 * 60; // 06:00 IST
-  return istMinutesOfDay >= sunsetMinutes || istMinutesOfDay < sunriseMinutes ? 'dark' : 'light';
+  return getChennaiTwilightState(now).theme;
 }
 
 function formatDistanceHuman(metresStr: string): string {
@@ -496,10 +494,18 @@ function buildRecommendation(
  */
 export function classifyCommuterRoutes(
   candidates: CommuterRouteCandidate[],
-  options: { preferStepFree?: boolean } = {},
+  options: { preferStepFree?: boolean; lightingWeight?: number; open24hWeight?: number } = {},
 ): CommuterRouteRecommendation[] {
   if (candidates.length === 0) return [];
   const preferStepFree = Boolean(options.preferStepFree);
+  const lightingBoost =
+    typeof options.lightingWeight === 'number' && Number.isFinite(options.lightingWeight)
+      ? Math.max(0, Math.min(1, options.lightingWeight))
+      : 0;
+  const supportBoost =
+    typeof options.open24hWeight === 'number' && Number.isFinite(options.open24hWeight)
+      ? Math.max(1, Math.min(2, options.open24hWeight))
+      : 1;
 
   const byFastest = [...candidates].sort((a, b) => a.durationSeconds - b.durationSeconds);
   const fastest = byFastest[0];
@@ -540,7 +546,7 @@ export function classifyCommuterRoutes(
       c.nearbyPolice.length * 2 +
       c.nearbyHospitals.length * 2 +
       c.nearbyPharmacies.length +
-      c.nearbyOpen24h.length;
+      c.nearbyOpen24h.length * supportBoost;
     const alertCount = c.advisories.filter((a) => a.severity === 'alert').length;
 
     const accStatus = c.accessibility?.status;
@@ -551,8 +557,9 @@ export function classifyCommuterRoutes(
       else if (accStatus === 'caution_stairs_or_barriers') stepFreeWeight = new Decimal('-3.5');
     }
 
+    const litMultiplier = new Decimal('1.5').plus(new Decimal(lightingBoost).times('1.4'));
     return litRatio
-      .times('1.5')
+      .times(litMultiplier)
       .plus(new Decimal(Math.min(supportCount, 12)).times('0.12'))
       .plus(stepFreeWeight)
       .minus(extraTimeRatio.times(preferStepFree ? '0.55' : '0.9'))

@@ -26,7 +26,7 @@ import {
 import { Buildings3DOverlay, type BuildingFootprintItem } from './Buildings3DOverlay';
 import { MapLayersPanel } from './MapLayersPanel';
 
-interface CommuterMapProps {
+export interface CommuterMapProps {
   theme: 'dark' | 'light';
   lang: Lang;
   origin: { label: string; position: LatLng } | null;

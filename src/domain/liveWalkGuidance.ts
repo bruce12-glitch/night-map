@@ -4,6 +4,7 @@ import {
   haversineMetres,
   type CommuterRouteStep,
 } from './commuterRouting';
+import { formatDigipinHint } from './digipin';
 import type { LatLng } from './types';
 
 Decimal.set({ rounding: Decimal.ROUND_HALF_EVEN });
@@ -275,11 +276,13 @@ export function buildEmergencyAlertMessage(input: {
         ? 'Unanswered 4-minute stop check-in'
         : 'Safety check-in alert';
   const coords = `${input.coordinates.lat.toFixed(5)}, ${input.coordinates.lng.toFixed(5)}`;
+  const digipinHint = formatDigipinHint(input.coordinates);
+  const digipinPart = digipinHint ? ` (${digipinHint})` : '';
   const mapPin = `https://www.openstreetmap.org/?mlat=${input.coordinates.lat.toFixed(6)}&mlon=${input.coordinates.lng.toFixed(6)}#map=17/${input.coordinates.lat.toFixed(6)}/${input.coordinates.lng.toFixed(6)}`;
   const liveLinkLine = input.guardianTrackingUrl
     ? `Live tracker: ${input.guardianTrackingUrl}`
     : `Location pin: ${mapPin}`;
-  return `NIGHTMAPS SOS (${reasonLabel}) — ${input.walkerLabel || 'Commuter'} walking from ${input.originLabel} to ${input.destinationLabel}. Live GPS: ${coords}. ${liveLinkLine}`;
+  return `NIGHTMAPS SOS (${reasonLabel}) — ${input.walkerLabel || 'Commuter'} walking from ${input.originLabel} to ${input.destinationLabel}. Live GPS: ${coords}${digipinPart}. ${liveLinkLine}`;
 }
 
 /**

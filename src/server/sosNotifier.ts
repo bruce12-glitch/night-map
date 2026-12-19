@@ -1,3 +1,4 @@
+import { formatDigipinHint } from '../domain/digipin';
 import { maskIdentifier } from './auth';
 
 export interface SosSmsPayload {
@@ -45,8 +46,10 @@ export function buildServerSosSmsBody(payload: SosSmsPayload): string {
         ? 'Unanswered 4m stop check-in'
         : 'Manual safety check-in';
   const coords = `${payload.coordinates.lat.toFixed(5)},${payload.coordinates.lng.toFixed(5)}`;
+  const digipinHint = formatDigipinHint(payload.coordinates);
+  const digipinPart = digipinHint ? ` ${digipinHint}` : '';
   const linkPart = payload.trackingUrl ? ` Live: ${payload.trackingUrl}` : '';
-  return `NIGHTMAPS SOS (${reasonLabel}): ${payload.walkerLabel} heading to ${payload.destinationLabel}. GPS ${coords}.${linkPart}`.slice(
+  return `NIGHTMAPS SOS (${reasonLabel}): ${payload.walkerLabel} heading to ${payload.destinationLabel}. GPS ${coords}${digipinPart}.${linkPart}`.slice(
     0,
     300,
   );
