@@ -40,8 +40,11 @@ import {
   fetchBuildings3DInBbox,
   getTrafficOverlays,
 } from './src/server/mapOverlays.ts';
+import { buildHazardExclusionPolygons } from './src/domain/geofence.ts';
+import { verifyFirebaseIdToken, type FirebaseVerifiedUser } from './src/server/firebaseAuth.ts';
 import { dispatchAutomatedSosSms } from './src/server/sosNotifier.ts';
 import { PilotStore, StoreError } from './src/server/store.ts';
+import { computeValhallaPedestrianRoutes, snapGpsTrackToRoads } from './src/server/valhallaService.ts';
 
 dotenv.config();
 
@@ -54,6 +57,9 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 const STATELESS_MODE =
   process.env.NIGHTWALK_STATELESS === 'true' ||
   (IS_PROD && process.env.NIGHTWALK_PERSIST_DISK !== 'true');
+const REQUIRE_AUTH_FOR_PAID_APIS =
+  process.env.REQUIRE_AUTH_FOR_PAID_APIS === 'true' ||
+  (IS_PROD && process.env.REQUIRE_AUTH_FOR_PAID_APIS !== 'false');
 const store = new PilotStore(STATELESS_MODE ? null : path.join(__dirname, '.nightwalk_data'));
 
 const UUID_REGEX =
@@ -312,7 +318,47 @@ const SosNotifySchema = z
 interface TracedRequest extends Request {
   traceId?: string;
   principal?: SessionPrincipal | null;
+  firebaseUser?: FirebaseVerifiedUser | null;
 }
+
+const ValhallaRouteSchema = z
+  .object({
+    origin: LatLngSchema,
+    destination: LatLngSchema,
+    preferStepFree: z.boolean().optional(),
+    hazards: z
+      .array(
+        z
+          .object({
+            id: z.string().max(64),
+            category: z.enum([
+              'streetlight_out',
+              'road_closure',
+              'flooding',
+              'obstruction',
+              'gathering_hazard',
+              'unsafe_footpath',
+            ]),
+            areaName: z.string().max(80).default('Chennai'),
+            description: z.string().max(200).default(''),
+            lat: z.number().min(-90).max(90),
+            lng: z.number().min(-180).max(180),
+            gpsVerified: z.boolean().default(false),
+            status: z.enum(['pending', 'verified', 'resolved', 'dismissed']).default('verified'),
+            createdAt: z.union([z.number(), z.string()]).optional(),
+          })
+          .strict(),
+      )
+      .max(25)
+      .optional(),
+  })
+  .strict();
+
+const TraceRouteSchema = z
+  .object({
+    points: z.array(LatLngSchema).min(2).max(60),
+  })
+  .strict();
 
 function requireIdempotencyKey(req: Request): string {
   const raw = req.header('Idempotency-Key')?.trim();
@@ -398,6 +444,28 @@ async function startServer() {
   const writeRateLimit = createRateLimiter({ windowMs: 60_000, max: 20 });
   const sosNotifyRateLimit = createRateLimiter({ windowMs: 60_000, max: 5 });
   const telemetryRateLimit = createRateLimiter({ windowMs: 60_000, max: 60 });
+
+  // Protect paid external endpoints (Gemini / Twilio / MSG91) against unauthenticated quota drain
+  const requirePaidApiAuth = async (req: TracedRequest, res: Response, next: NextFunction) => {
+    const verified = await verifyFirebaseIdToken(req.header('Authorization'));
+    if (verified) {
+      req.firebaseUser = verified;
+      next();
+      return;
+    }
+    if (!REQUIRE_AUTH_FOR_PAID_APIS) {
+      req.firebaseUser = null;
+      next();
+      return;
+    }
+    sendError(
+      res,
+      401,
+      'AUTH_REQUIRED',
+      'Sign in with a verified account to use live AI or automated SMS endpoints.',
+      req.traceId,
+    );
+  };
 
   // Attach defensive headers, validated trace_id, & optional Bearer token verification before body parsing
   app.use((req: TracedRequest, res: Response, next: NextFunction) => {
@@ -787,12 +855,43 @@ async function startServer() {
     return res.json(result);
   });
 
+  // --- Phase 2: Dynamic Valhalla Pedestrian Routing & GPS Map-Matching (with OSRM/raw fallbacks) ---
+  app.post('/api/v1/valhalla/route', proxyRateLimit, asyncHandler(async (req: TracedRequest, res: Response) => {
+    const parsed = ValhallaRouteSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Provide valid origin, destination, and hazard reports.', req.traceId);
+    }
+    const excludePolygons = parsed.data.hazards
+      ? buildHazardExclusionPolygons(parsed.data.hazards, Date.now(), 35)
+      : [];
+    const result = await computeValhallaPedestrianRoutes({
+      origin: parsed.data.origin,
+      destination: parsed.data.destination,
+      preferStepFree: parsed.data.preferStepFree,
+      excludePolygons,
+    });
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(result);
+  }));
+
+  app.post('/api/v1/valhalla/trace-route', telemetryRateLimit, asyncHandler(async (req: TracedRequest, res: Response) => {
+    const parsed = TraceRouteSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Provide 2-60 valid GPS coordinates.', req.traceId);
+    }
+    const result = await snapGpsTrackToRoads(parsed.data.points);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(result);
+  }));
+
   // --- Health & Directory ---
   app.get('/api/v1/health', (req: TracedRequest, res: Response) => {
     const graph = store.getGraphSnapshot();
     res.json({
       status: 'ok',
       storageMode: STATELESS_MODE ? 'stateless_memory' : 'local_disk',
+      valhallaConfigured: Boolean(process.env.VALHALLA_URL?.trim()),
+      paidApiAuthRequired: REQUIRE_AUTH_FOR_PAID_APIS,
       smsGatewayConfigured: Boolean(
         (process.env.TWILIO_ACCOUNT_SID &&
           process.env.TWILIO_AUTH_TOKEN &&
@@ -807,7 +906,7 @@ async function startServer() {
   });
 
   // --- Automated Emergency SMS Alert (Twilio / MSG91 when configured via server env vars) ---
-  app.post('/api/v1/sos/notify', sosNotifyRateLimit, asyncHandler(async (req: TracedRequest, res: Response) => {
+  app.post('/api/v1/sos/notify', sosNotifyRateLimit, requirePaidApiAuth, asyncHandler(async (req: TracedRequest, res: Response) => {
     const parsed = SosNotifySchema.safeParse(req.body);
     if (!parsed.success) {
       return sendError(
@@ -1213,7 +1312,7 @@ async function startServer() {
     return res.json({ briefs: store.getNewsSafetyBriefs() });
   });
 
-  app.post('/api/v1/news-safety', writeRateLimit, async (req: TracedRequest, res: Response) => {
+  app.post('/api/v1/news-safety', writeRateLimit, requirePaidApiAuth, async (req: TracedRequest, res: Response) => {
     const parsed = NewsSafetySchema.safeParse(req.body);
     if (!parsed.success) {
       return sendError(res, 400, 'VALIDATION_ERROR', 'Provide a valid Chennai area or corridor name.', req.traceId);
@@ -1278,7 +1377,7 @@ async function startServer() {
     return sendError(res, 502, fallbackCode, fallbackMessage, traceId);
   };
 
-  app.post('/api/v1/ask-maps', writeRateLimit, async (req: TracedRequest, res: Response) => {
+  app.post('/api/v1/ask-maps', writeRateLimit, requirePaidApiAuth, async (req: TracedRequest, res: Response) => {
     const parsed = AskMapsSchema.safeParse(req.body);
     if (!parsed.success) {
       return sendError(
@@ -1315,7 +1414,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/v1/maps-grounding/open-status', writeRateLimit, async (req: TracedRequest, res: Response) => {
+  app.post('/api/v1/maps-grounding/open-status', writeRateLimit, requirePaidApiAuth, async (req: TracedRequest, res: Response) => {
     const parsed = OpenStatusSchema.safeParse(req.body);
     if (!parsed.success) {
       return sendError(
@@ -1352,7 +1451,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/v1/maps-grounding/corridor-context', writeRateLimit, async (req: TracedRequest, res: Response) => {
+  app.post('/api/v1/maps-grounding/corridor-context', writeRateLimit, requirePaidApiAuth, async (req: TracedRequest, res: Response) => {
     const parsed = CorridorContextSchema.safeParse(req.body);
     if (!parsed.success) {
       return sendError(

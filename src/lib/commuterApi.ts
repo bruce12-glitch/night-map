@@ -10,6 +10,20 @@ import type {
   GroundedReviewSnippet,
 } from '../domain/liveWalkGuidance';
 import type { LatLng } from '../domain/types';
+import { auth } from './firebase';
+
+async function getPaidApiHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  try {
+    const token = await auth.currentUser?.getIdToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+  } catch {
+    // Allow server to return 401 when auth is required
+  }
+  return headers;
+}
 
 export type NearbyExplorerCategory =
   | 'all'
@@ -427,7 +441,7 @@ export const commuterApi = {
   }): Promise<AskMapsResult> {
     const res = await fetch('/api/v1/ask-maps', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await getPaidApiHeaders(),
       body: JSON.stringify(input),
     });
     if (!res.ok) {
@@ -445,7 +459,7 @@ export const commuterApi = {
   }): Promise<LiveOpenStatusResult> {
     const res = await fetch('/api/v1/maps-grounding/open-status', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await getPaidApiHeaders(),
       body: JSON.stringify(input),
     });
     if (!res.ok) {
@@ -463,7 +477,7 @@ export const commuterApi = {
   }): Promise<CorridorContextResult> {
     const res = await fetch('/api/v1/maps-grounding/corridor-context', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await getPaidApiHeaders(),
       body: JSON.stringify(input),
     });
     if (!res.ok) {

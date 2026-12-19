@@ -582,18 +582,23 @@ export const LiveWalkHud: React.FC<LiveWalkHudProps> = ({
 
     // 2. Attempt real server-sent SMS alert if Twilio/MSG91 is configured on the server
     if (emergencyContactPhone.trim().length >= 8) {
-      fetch('/api/v1/sos/notify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          recipientPhone: emergencyContactPhone.trim(),
-          walkerLabel: user?.displayName?.split(' ')[0] || 'Chennai Commuter',
-          reason: checkInReason,
-          coordinates: livePos,
-          trackingUrl: guardianTrackingUrl ?? undefined,
-          destinationLabel: destination.label,
-        }),
-      })
+      Promise.resolve(user?.getIdToken().catch(() => undefined))
+        .then((idToken) => {
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (idToken) headers.Authorization = `Bearer ${idToken}`;
+          return fetch('/api/v1/sos/notify', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              recipientPhone: emergencyContactPhone.trim(),
+              walkerLabel: user?.displayName?.split(' ')[0] || 'Chennai Commuter',
+              reason: checkInReason,
+              coordinates: livePos,
+              trackingUrl: guardianTrackingUrl ?? undefined,
+              destinationLabel: destination.label,
+            }),
+          });
+        })
         .then((r) => r.json())
         .then((data: { dispatched?: boolean; configured?: boolean; provider?: string; message?: string }) => {
           if (data.dispatched) {

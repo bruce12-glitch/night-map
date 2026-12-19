@@ -37,6 +37,8 @@ Checklist for deploying **Chennai NightWalk** outside AI Studio onto a productio
    - `PORT=3000` (or the port assigned by your host)
    - `TRUST_PROXY=true` (required behind Nginx, Cloudflare, Cloud Run, Render, etc. so rate-limiting and client IP logging work accurately)
    - `NIGHTWALK_STATELESS=true` (enabled by default in production so no local disk volume is needed)
+   - `REQUIRE_AUTH_FOR_PAID_APIS=true` (enabled by default in production; verifies Firebase ID tokens via RS256 on `/api/v1/sos/notify`, `/api/v1/ask-maps`, `/api/v1/maps-grounding/*`, and `/api/v1/news-safety`)
+   - *(Optional)* `VALHALLA_URL=http://127.0.0.1:8002` — self-hosted Valhalla pedestrian engine (`deploy/valhalla/docker-compose.yml`); falls back cleanly to OSRM and raw GPS when unset
    - `NIGHTWALK_SESSION_SECRET` — strong random secret (enforced **minimum 16 characters** by `src/server/auth.ts`; **32+ random chars** recommended)
    - `GEMINI_API_KEY` — billing-enabled Gemini API key (server-side only; falls back cleanly to Chennai verified directory if omitted)
    - *(Optional)* `TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` + `TWILIO_FROM_NUMBER` **or** `MSG91_AUTH_KEY` + `MSG91_TEMPLATE_ID` for automated background SMS on unanswered check-in countdowns

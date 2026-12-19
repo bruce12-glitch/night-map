@@ -11,7 +11,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "lint:rules": "eslint firestore.rules",
-    "test": "tsx --test src/domain/commuterRouting.test.ts src/domain/digipin.test.ts src/domain/geofence.test.ts src/domain/liveWalkGuidance.test.ts src/domain/mapLayers.test.ts src/domain/providers.test.ts src/domain/routeEnrichment.test.ts src/domain/routing.test.ts src/domain/safety.test.ts src/domain/twilight.test.ts src/domain/vectorMapStyle.test.ts src/server/sosNotifier.test.ts src/server/store.test.ts integration/transit.test.ts integration/gtfs-v2.test.ts",
+    "test": "tsx --test src/domain/commuterRouting.test.ts src/domain/digipin.test.ts src/domain/geofence.test.ts src/domain/liveWalkGuidance.test.ts src/domain/mapLayers.test.ts src/domain/providers.test.ts src/domain/routeEnrichment.test.ts src/domain/routing.test.ts src/domain/safety.test.ts src/domain/twilight.test.ts src/domain/vectorMapStyle.test.ts src/server/firebaseAuth.test.ts src/server/sosNotifier.test.ts src/server/store.test.ts src/server/valhallaService.test.ts integration/transit.test.ts integration/gtfs-v2.test.ts",
     "transit:build": "node integration/build-transit.mjs",
     "gtfs:build": "node integration/build-gtfs-v2.mjs"
   },

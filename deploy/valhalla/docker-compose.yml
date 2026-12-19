@@ -1,0 +1,22 @@
+services:
+  valhalla:
+    image: ghcr.io/gis-ops/docker-valhalla/valhalla:latest
+    container_name: nightmaps-valhalla
+    restart: unless-stopped
+    ports:
+      # Bind to localhost only — Express proxies rate-limited requests via VALHALLA_URL
+      - "127.0.0.1:8002:8002"
+    volumes:
+      - ./custom_files:/custom_files
+    environment:
+      - tile_urls=https://download.geofabrik.de/asia/india/southern-zone-latest.osm.pbf
+      - min_x=79.90
+      - min_y=12.65
+      - max_x=80.40
+      - max_y=13.35
+      - serve_tiles=True
+      - build_elevation=False
+      - build_admins=False
+      - build_time_zones=False
+      - use_tiles_ignore_pbf=True
+      - server_threads=2
