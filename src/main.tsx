@@ -6,15 +6,27 @@ import './index.css';
 
 // Tier 1 Google Maps Platform Quota Defense (Demo Key): catch auth/billing & tile quota limits early
 if (typeof window !== 'undefined') {
-  (window as unknown as { gm_authFailure?: () => void }).gm_authFailure = () => {
+  const triggerGmpFallback = () => {
+    const w = window as unknown as { __gmpQuotaExceeded?: boolean };
+    if (w.__gmpQuotaExceeded) return;
+    w.__gmpQuotaExceeded = true;
     window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
   };
+  (window as unknown as { gm_authFailure?: () => void }).gm_authFailure = triggerGmpFallback;
   const origConsoleError = console.error;
   console.error = (...args: unknown[]) => {
     origConsoleError.apply(console, args);
     const msg = args.map((a) => String(a)).join(' ');
-    if (msg.includes('OverQuotaMapError') || msg.includes('QuotaExceededError')) {
-      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+    if (
+      msg.includes('OverQuotaMapError') ||
+      msg.includes('QuotaExceededError') ||
+      msg.includes('BillingNotEnabledMapError') ||
+      msg.includes('You must enable Billing') ||
+      msg.includes('ApiNotActivatedMapError') ||
+      msg.includes('InvalidKeyMapError') ||
+      msg.includes('RefererNotAllowedMapError')
+    ) {
+      triggerGmpFallback();
     }
   };
 }

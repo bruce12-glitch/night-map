@@ -127,6 +127,7 @@ export default defineConfig(() => {
     },
     optimizeDeps: {
       include: ['react', 'react-dom', 'react/jsx-runtime', '@vis.gl/react-google-maps'],
+      exclude: ['maplibre-gl'],
     },
     build: {
       rolldownOptions: {

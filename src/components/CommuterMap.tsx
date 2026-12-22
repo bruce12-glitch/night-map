@@ -56,6 +56,8 @@ export interface CommuterMapProps {
   showSearchAreaButton?: boolean;
   onSearchThisArea?: () => void;
   hasActivePlaceFocus?: boolean;
+  focusStep?: { position: LatLng; heading?: number; label?: string; seq: number } | null;
+  bottomClearance?: 'sheet' | 'hud' | 'none';
 }
 
 const LAYER_STORAGE_KEY = 'nightmaps_map_layers_v1';
@@ -102,6 +104,8 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
   showSearchAreaButton = false,
   onSearchThisArea,
   hasActivePlaceFocus = false,
+  focusStep = null,
+  bottomClearance = 'none',
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const layersWrapRef = useRef<HTMLDivElement | null>(null);
@@ -127,6 +131,7 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const infraLayerRef = useRef<L.LayerGroup | null>(null);
   const nearbyLayerRef = useRef<L.LayerGroup | null>(null);
+  const focusStepLayerRef = useRef<L.LayerGroup | null>(null);
 
   const initialLayerState = useRef(
     parsePersistedMapLayerState(
@@ -206,6 +211,7 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
     infraLayerRef.current = L.layerGroup().addTo(map);
     nearbyLayerRef.current = L.layerGroup().addTo(map);
     markersLayerRef.current = L.layerGroup().addTo(map);
+    focusStepLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 
     const handleZoom = () => setCurrentZoom(Number(map.getZoom().toFixed(2)));
@@ -855,6 +861,33 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
     });
   }, [selectedPlace?.id, selectedPlace?.lat, selectedPlace?.lng]);
 
+  // Smoothly follow active turn step & render highlight ring during Live Walk HUD
+  useEffect(() => {
+    const map = mapRef.current;
+    const group = focusStepLayerRef.current;
+    if (!group) return;
+    group.clearLayers();
+    if (!map || !focusStep) return;
+
+    const { position, label } = focusStep;
+    const ring = L.circleMarker([position.lat, position.lng], {
+      radius: 10,
+      color: '#FFFFFF',
+      weight: 3,
+      fillColor: '#007B83',
+      fillOpacity: 1,
+      interactive: Boolean(label),
+    });
+    if (label) {
+      ring.bindTooltip(escapeHtml(label), { direction: 'top', offset: [0, -10] });
+    }
+    ring.addTo(group);
+
+    map.flyTo([position.lat, position.lng], Math.max(map.getZoom(), 16.5), {
+      duration: 0.45,
+    });
+  }, [focusStep?.seq]);
+
   const handleToggleDetail = (key: keyof MapDetailToggles) => {
     const nextValue = !details[key];
     setDetails((prev) => ({ ...prev, [key]: nextValue }));
@@ -879,6 +912,12 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
     .filter(([, on]) => on)
     .map(([k]) => k)
     .join(',');
+  const mobileBottomClass =
+    bottomClearance === 'hud'
+      ? 'bottom-[96px]'
+      : bottomClearance === 'sheet'
+        ? 'bottom-[48dvh]'
+        : 'bottom-6';
 
   return (
     <div
@@ -921,7 +960,7 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
       {/* Iconic Google Maps Bottom-Left Square "Layers" Thumbnail (Desktop) & Top-Right Ice-Cyan Circular Button (Mobile) */}
       <div
         ref={layersWrapRef}
-        className={`absolute right-3 top-[116px] md:right-auto md:top-auto md:left-4 md:bottom-6 ${
+        className={`${bottomClearance === 'hud' ? 'hidden md:block ' : ''}absolute right-3 top-[116px] md:right-auto md:top-auto md:left-4 md:bottom-6 ${
           layersOpen ? 'z-[720]' : 'z-[430]'
         }`}
       >
@@ -1021,8 +1060,8 @@ export const CommuterMap: React.FC<CommuterMapProps> = ({
         )}
       </div>
 
-      {/* Iconic Google Maps Bottom-Right My Location & Home Stack (Directly above Zoom +/-) */}
-      <div className="absolute right-3 top-[166px] md:top-auto md:bottom-[132px] z-[420] flex flex-col items-center gap-1.5 md:gap-2">
+      {/* Iconic Google Maps Bottom-Right My Location & Home Stack (Lifted above mobile sheet / HUD, above desktop Zoom +/-) */}
+      <div className={`absolute right-3 ${mobileBottomClass} md:bottom-[132px] z-[420] flex flex-col items-center gap-1.5 md:gap-2 transition-all duration-200`}>
         {homePlace && (
           <button
             type="button"

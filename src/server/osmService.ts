@@ -11,6 +11,9 @@ import {
   type RouteAdvisoryItem,
   type WeatherAdvisory,
 } from '../domain/commuterRouting.ts';
+import {
+  coalesceRouteSteps,
+} from '../domain/liveWalkGuidance.ts';
 import type { LatLng } from '../domain/types.ts';
 import { CHENNAI_VERIFIED_INFRASTRUCTURE } from './chennaiVerifiedData.ts';
 
@@ -421,12 +424,22 @@ function enrichCandidate(
   let knownStepsBarrierCount = 0;
   const steps: CommuterRouteStep[] = [];
 
+  const rawSteps: CommuterRouteStep[] = [];
   for (const leg of route.legs) {
-    for (const s of leg.steps) {
+    for (let si = 0; si < leg.steps.length; si += 1) {
+      const s = leg.steps[si];
+      const nextStep = leg.steps[si + 1];
       const distDec = new Decimal(s.distance).toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN);
       const roadName = s.name?.trim() || 'Mapped footpath / street';
       const loc = s.maneuver?.location;
       const stepPoint: LatLng | null = loc ? { lat: loc[1], lng: loc[0] } : null;
+      const nextLoc = nextStep?.maneuver?.location;
+      const stepEndPoint: LatLng | null = nextLoc
+        ? { lat: nextLoc[1], lng: nextLoc[0] }
+        : s.maneuver?.type === 'arrive' && geometry.length > 0
+          ? geometry[geometry.length - 1]
+          : stepPoint;
+      const maneuverKey = [s.maneuver?.type, s.maneuver?.modifier].filter(Boolean).join('-');
 
       // Check real OSM lit=yes match within 95m OR major arterial Chennai road
       let litStatus: 'documented_lit' | 'unlit' | 'unknown' = 'unknown';
@@ -466,7 +479,7 @@ function enrichCandidate(
       }
 
       if (distDec.gt(0) || s.maneuver?.type === 'arrive') {
-        steps.push({
+        rawSteps.push({
           instruction: formatManeuverInstruction(s),
           roadName,
           distanceMetres: distDec.toFixed(0),
@@ -476,10 +489,14 @@ function enrichCandidate(
           ),
           litStatus,
           ...(barrierWarning ? { barrierWarning } : {}),
+          ...(stepPoint ? { startLocation: stepPoint } : {}),
+          ...(stepEndPoint ? { endLocation: stepEndPoint } : {}),
+          ...(maneuverKey ? { maneuver: maneuverKey } : {}),
         });
       }
     }
   }
+  steps.push(...coalesceRouteSteps(rawSteps));
 
   // Match nearby infrastructure within 750m of the route geometry
   const sampleGeometry =

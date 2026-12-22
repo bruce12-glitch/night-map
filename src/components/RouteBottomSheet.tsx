@@ -1,17 +1,23 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Accessibility,
   AlertTriangle,
+  ArrowUp,
   Car,
   Check,
   ChevronDown,
   ChevronUp,
   CloudRain,
+  CornerUpLeft,
+  CornerUpRight,
   Database,
   Eye,
+  Flag,
   Footprints,
   Lightbulb,
+  List,
   Navigation,
+  RotateCcw,
   Share2,
   Shield,
   Zap,
@@ -21,7 +27,13 @@ import type {
   CommuterRouteRecommendation,
   WeatherAdvisory,
 } from '../domain/commuterRouting';
-import { computeBearingDegrees, resolveStepCoordinate } from '../domain/liveWalkGuidance';
+import {
+  coalesceRouteSteps,
+  computeBearingDegrees,
+  getManeuverKind,
+  resolveStepCoordinate,
+  type ManeuverKind,
+} from '../domain/liveWalkGuidance';
 import { t, type Lang } from '../i18n/translations';
 import {
   formatLocalizedDuration,
@@ -63,6 +75,14 @@ function formatDist(metres: string): string {
   return n >= 1000 ? `${(n / 1000).toFixed(2)} km` : `${Math.round(n)} m`;
 }
 
+function TurnArrowIcon({ kind, className }: { kind: ManeuverKind; className?: string }) {
+  if (kind === 'left' || kind === 'slight-left') return <CornerUpLeft className={className} aria-hidden="true" />;
+  if (kind === 'right' || kind === 'slight-right') return <CornerUpRight className={className} aria-hidden="true" />;
+  if (kind === 'uturn') return <RotateCcw className={className} aria-hidden="true" />;
+  if (kind === 'arrive') return <Flag className={className} aria-hidden="true" />;
+  return <ArrowUp className={className} aria-hidden="true" />;
+}
+
 export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
   lang,
   originLabel = 'Start',
@@ -84,8 +104,20 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
   const [sheetLevel, setSheetLevel] = useState<SheetLevel>('half');
   const [showSources, setShowSources] = useState(false);
   const [routeShared, setRouteShared] = useState(false);
+  const stepsSectionRef = useRef<HTMLDivElement | null>(null);
 
   const activeRoute = routes.find((r) => r.choiceKey === selectedChoice) ?? routes[0] ?? null;
+  const cleanSteps = useMemo(
+    () => (activeRoute ? coalesceRouteSteps(activeRoute.steps) : []),
+    [activeRoute],
+  );
+
+  const handleOpenSteps = () => {
+    setSheetLevel('expanded');
+    window.setTimeout(() => {
+      stepsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 120);
+  };
 
   const choiceLabel = (key: CommuterRouteChoice) =>
     getLocalizedRouteChoiceTitle(lang, key, preferStepFree);
@@ -237,31 +269,45 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
 
           {activeRoute && !loading && (
             <>
-              {/* Google Maps 2025 Pill Action Buttons (Solid Teal + Ice-Cyan Tonal) */}
-              <div className="flex items-center gap-2">
+              {/* Google Maps 2025 Pill Action Buttons (Solid Teal Start + Tonal Steps + Ride + Share) */}
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => onStartLiveJourney(activeRoute)}
-                  className="flex-1 h-11 rounded-full bg-[#007B83] hover:bg-[#00636A] text-white font-semibold text-xs px-4 flex items-center justify-center gap-1.5 shadow-sm"
+                  aria-label={t(lang, 'startLiveWalk')}
+                  data-testid="mobile-start-walk-btn"
+                  className="flex-1 min-w-0 h-10 rounded-full bg-[#007B83] hover:bg-[#00636A] text-white font-semibold text-xs px-3 flex items-center justify-center gap-1.5 shadow-sm"
                 >
-                  <Navigation className="w-4 h-4" aria-hidden="true" />
-                  <span className="truncate">{t(lang, 'startLiveWalk')}</span>
+                  <Navigation className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{lang === 'ta' ? 'தொடங்கு' : 'Start'}</span>
                 </button>
+                {cleanSteps.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleOpenSteps}
+                    data-testid="mobile-steps-btn"
+                    className="h-10 rounded-full bg-[#D3F0F4] hover:bg-[#C2E8EE] dark:bg-[#1E3B3F] text-[#004F54] dark:text-[#8CE0E5] font-semibold text-xs px-3 flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+                  >
+                    <List className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span className="tabular-nums">Steps ({cleanSteps.length})</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onBookRide}
-                  className="h-11 rounded-full bg-[#D3F0F4] hover:bg-[#C2E8EE] dark:bg-[#1E3B3F] text-[#004F54] dark:text-[#8CE0E5] font-semibold text-xs px-3.5 flex items-center justify-center gap-1.5"
+                  aria-label={t(lang, 'bookRideInstead')}
+                  title={t(lang, 'bookRideInstead')}
+                  className="h-10 w-10 rounded-full bg-[#F2F5F7] hover:bg-[#E3E8EC] dark:bg-[#282A2D] text-[#1F1F1F] dark:text-[#E8EAED] flex items-center justify-center shrink-0"
                 >
                   <Car className="w-4 h-4" aria-hidden="true" />
-                  <span className="truncate">{t(lang, 'bookRideInstead')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleShareClick()}
                   aria-label={t(lang, 'shareRouteAction')}
-                  className="h-11 w-11 rounded-full bg-[#D3F0F4] hover:bg-[#C2E8EE] dark:bg-[#1E3B3F] text-[#004F54] dark:text-[#8CE0E5] flex items-center justify-center shrink-0"
+                  className="h-10 w-10 rounded-full bg-[#F2F5F7] hover:bg-[#E3E8EC] dark:bg-[#282A2D] text-[#1F1F1F] dark:text-[#E8EAED] flex items-center justify-center shrink-0"
                 >
-                  {routeShared ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
+                  {routeShared ? <Check className="w-4 h-4 text-[#007B83]" /> : <Share2 className="w-4 h-4" />}
                 </button>
               </div>
 
@@ -363,16 +409,21 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
                     />
                   )}
 
-                  {activeRoute.steps.length > 0 && (
-                    <div className="space-y-2 pt-2 border-t border-[#E3E8EC] dark:border-[#3C4043]">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#5E6368] dark:text-[#9AA0A6]">
-                        <Footprints className="w-3.5 h-3.5" aria-hidden="true" />
-                        {t(lang, 'turnByTurn')}
+                  {cleanSteps.length > 0 && (
+                    <div
+                      ref={stepsSectionRef}
+                      className="space-y-2 pt-2 border-t border-[#E3E8EC] dark:border-[#3C4043]"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#5E6368] dark:text-[#9AA0A6]">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Footprints className="w-3.5 h-3.5" aria-hidden="true" />
+                          {t(lang, 'turnByTurn')} ({cleanSteps.length})
+                        </span>
                       </div>
-                      <ol className="space-y-2">
-                        {activeRoute.steps.slice(0, 14).map((step, i) => {
+                      <ol className="divide-y divide-[#F0F3F5] dark:divide-[#2A3036]">
+                        {cleanSteps.map((step, i) => {
                           const stepPos = resolveStepCoordinate(
-                            activeRoute.steps,
+                            cleanSteps,
                             i,
                             activeRoute.geometry,
                           );
@@ -380,20 +431,21 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
                             step.startLocation && stepPos
                               ? computeBearingDegrees(step.startLocation, stepPos)
                               : 0;
+                          const kind = getManeuverKind(step.instruction, step.maneuver);
                           return (
-                            <li key={i} className="flex items-start gap-2 text-xs">
-                              <span className="text-[#5E6368] dark:text-[#9AA0A6] tabular-nums font-semibold w-4 shrink-0">
-                                {i + 1}.
+                            <li key={i} className="py-2.5 flex items-start gap-2.5 text-xs">
+                              <span className="w-7 h-7 rounded-full bg-[#F2F5F7] dark:bg-[#282A2D] text-[#004F54] dark:text-[#8CE0E5] flex items-center justify-center shrink-0 mt-0.5">
+                                <TurnArrowIcon kind={kind} className="w-4 h-4" />
                               </span>
                               <div className="min-w-0 flex-1">
-                                <div className="font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
+                                <div className="font-medium text-[#1F1F1F] dark:text-[#E8EAED] leading-snug">
                                   {step.instruction}
                                 </div>
-                                <div className="text-[11px] text-[#5E6368] dark:text-[#9AA0A6] tabular-nums">
+                                <div className="text-[11px] text-[#5E6368] dark:text-[#9AA0A6] tabular-nums mt-0.5">
                                   {formatDist(step.distanceMetres)}
                                 </div>
                                 {step.barrierWarning && (
-                                  <div className="text-[11px] font-medium text-[#B06000] dark:text-[#FDD663]">
+                                  <div className="text-[11px] font-medium text-[#B06000] dark:text-[#FDD663] mt-0.5">
                                     {step.barrierWarning}
                                   </div>
                                 )}
@@ -411,9 +463,9 @@ export const RouteBottomSheet: React.FC<RouteBottomSheetProps> = ({
                                     })
                                   }
                                   aria-label={`Preview step ${i + 1} in Street View`}
-                                  className="w-7 h-7 rounded-full hover:bg-[#D3F0F4] text-[#007B83] dark:text-[#56C8D0] flex items-center justify-center shrink-0"
+                                  className="w-8 h-8 rounded-full hover:bg-[#D3F0F4] dark:hover:bg-[#1E3B3F] text-[#007B83] dark:text-[#56C8D0] flex items-center justify-center shrink-0"
                                 >
-                                  <Eye className="w-3.5 h-3.5" />
+                                  <Eye className="w-4 h-4" />
                                 </button>
                               )}
                             </li>

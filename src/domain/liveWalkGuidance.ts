@@ -21,6 +21,80 @@ export interface GroundedReviewSnippet {
   uri?: string;
 }
 
+export type ManeuverKind =
+  | 'left'
+  | 'right'
+  | 'slight-left'
+  | 'slight-right'
+  | 'uturn'
+  | 'arrive'
+  | 'depart'
+  | 'straight';
+
+/**
+ * Classifies a walking step into a clear directional icon kind for turn-by-turn banners.
+ */
+export function getManeuverKind(instruction: string, maneuver?: string): ManeuverKind {
+  const src = `${maneuver ?? ''} ${instruction}`.toLowerCase();
+  if (src.includes('arrive') || src.includes('destination')) return 'arrive';
+  if (src.includes('uturn') || src.includes('u-turn') || src.includes('make a u')) return 'uturn';
+  if (src.includes('slight left') || src.includes('slight-left') || src.includes('bear left')) return 'slight-left';
+  if (src.includes('slight right') || src.includes('slight-right') || src.includes('bear right')) return 'slight-right';
+  if (src.includes('left')) return 'left';
+  if (src.includes('right')) return 'right';
+  if (src.includes('depart') || src.includes('start walking')) return 'depart';
+  return 'straight';
+}
+
+function isRealTurn(step: CommuterRouteStep): boolean {
+  const kind = getManeuverKind(step.instruction, step.maneuver);
+  if (kind === 'depart' || kind === 'arrive' || kind === 'uturn' || kind === 'left' || kind === 'right') {
+    return true;
+  }
+  return /roundabout|fork|end of road|stair|footbridge|subway/i.test(step.instruction);
+}
+
+/**
+ * Coalesces noisy consecutive OSRM/OSM micro-segments (e.g. 151 fragments on one road)
+ * into clean, readable pedestrian turn-by-turn directions without dropping turns or stair warnings.
+ */
+export function coalesceRouteSteps(rawSteps: CommuterRouteStep[]): CommuterRouteStep[] {
+  if (rawSteps.length <= 1) return rawSteps;
+  const out: CommuterRouteStep[] = [];
+
+  for (const step of rawSteps) {
+    const prev = out[out.length - 1];
+    const distM = Number(step.distanceMetres) || 0;
+    const sameRoad =
+      prev &&
+      prev.roadName.trim().toLowerCase() === step.roadName.trim().toLowerCase();
+    const isUnnamedMicro =
+      step.roadName.trim().toLowerCase() === 'mapped footpath / street' && distM < 40;
+    const canMerge =
+      prev &&
+      !isRealTurn(step) &&
+      !step.barrierWarning &&
+      !prev.barrierWarning &&
+      getManeuverKind(prev.instruction, prev.maneuver) !== 'arrive' &&
+      (sameRoad || isUnnamedMicro || (distM < 18 && !isRealTurn(prev)));
+
+    if (canMerge && prev) {
+      const mergedDist = (Number(prev.distanceMetres) || 0) + distM;
+      prev.distanceMetres = String(Math.round(mergedDist));
+      prev.durationMinutes = Math.max(1, prev.durationMinutes + step.durationMinutes);
+      if (step.endLocation) prev.endLocation = step.endLocation;
+      if (prev.litStatus === 'unknown' && step.litStatus !== 'unknown') {
+        prev.litStatus = step.litStatus;
+      }
+      continue;
+    }
+
+    out.push({ ...step });
+  }
+
+  return out;
+}
+
 export interface LiveWalkStepProgress {
   activeStepIndex: number;
   activeStep: CommuterRouteStep | null;

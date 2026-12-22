@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { Protocol } from 'pmtiles';
 import { Crosshair, Home, Layers, Search } from 'lucide-react';
@@ -12,18 +13,19 @@ import {
 } from '../domain/mapLayers';
 import { resolveVectorMapConfig } from '../domain/vectorMapStyle';
 import type { LatLng } from '../domain/types';
-import { t, type Lang } from '../i18n/translations';
+import { t } from '../i18n/translations';
 import type { CommuterMapProps } from './CommuterMap';
 import { MapLayersPanel } from './MapLayersPanel';
 
 const LAYER_STORAGE_KEY = 'nightmaps_map_layers_v1';
 const SELECTED_ROUTE_COLOR = '#007B83';
-const ALTERNATIVE_ROUTE_COLOR = '#A8B5C0';
+const ALTERNATIVE_ROUTE_COLOR = '#8E9AA6';
 const PMTILES_URL = (import.meta.env.VITE_PMTILES_URL as string | undefined)?.trim() || '';
 
 let pmtilesRegistered = false;
 function ensurePmtilesProtocol(): void {
   if (pmtilesRegistered) return;
+  maplibregl.setWorkerUrl(maplibreWorkerUrl);
   const protocol = new Protocol();
   maplibregl.addProtocol('pmtiles', protocol.tile);
   pmtilesRegistered = true;
@@ -39,7 +41,7 @@ function makeDotMarker(color: string, size: number, title: string, border = '#FF
   btn.style.borderRadius = '9999px';
   btn.style.backgroundColor = color;
   btn.style.border = `2.5px solid ${border}`;
-  btn.style.boxShadow = '0 1px 4px rgba(0,0,0,0.28)';
+  btn.style.boxShadow = '0 1px 4px rgba(0,0,0,0.32)';
   btn.style.cursor = 'pointer';
   btn.style.padding = '0';
   return btn;
@@ -51,8 +53,8 @@ export interface MapLibreCommuterMapProps extends CommuterMapProps {
 
 /**
  * Hardware-accelerated MapLibre GL JS vector map supporting Protomaps `.pmtiles` archives,
- * native 3D `fill-extrusion` buildings, and instant light/dark style transitions.
- * Falls back cleanly to Leaflet `CommuterMap` on WebGL context loss or unrecoverable error.
+ * dynamic 3D `fill-extrusion` buildings, and instant light/dark style transitions.
+ * Falls back cleanly to Leaflet `CommuterMap` only on WebGL failure or context loss.
  */
 export const MapLibreCommuterMap: React.FC<MapLibreCommuterMapProps> = ({
   theme,
@@ -83,14 +85,20 @@ export const MapLibreCommuterMap: React.FC<MapLibreCommuterMapProps> = ({
   showSearchAreaButton = false,
   onSearchThisArea,
   hasActivePlaceFocus = false,
+  focusStep = null,
+  bottomClearance = 'none',
   onFallbackToLeaflet,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const layersWrapRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
+  const stepMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const styleLoadedRef = useRef(false);
   const lastGpsFocusSeqRef = useRef(0);
+  const lastStepFocusSeqRef = useRef(0);
   const lastFittedSigRef = useRef('');
+  const lastStyleSigRef = useRef('');
   const onSelectChoiceRef = useRef(onSelectChoice);
   onSelectChoiceRef.current = onSelectChoice;
   const onInspectPlaceRef = useRef(onInspectPlace);
@@ -99,6 +107,10 @@ export const MapLibreCommuterMap: React.FC<MapLibreCommuterMapProps> = ({
   onMapCenterChangeRef.current = onMapCenterChange;
   const onFallbackRef = useRef(onFallbackToLeaflet);
   onFallbackRef.current = onFallbackToLeaflet;
+  const routesRef = useRef(routes);
+  routesRef.current = routes;
+  const selectedChoiceRef = useRef(selectedChoice);
+  selectedChoiceRef.current = selectedChoice;
 
   const initialLayerState = useRef(
     parsePersistedMapLayerState(
@@ -151,6 +163,7 @@ export const MapLibreCommuterMap: React.FC<MapLibreCommuterMapProps> = ({
 
   const syncRouteLayers = useCallback(
     (map: maplibregl.Map, currentRoutes: typeof routes, choice: CommuterRouteChoice) => {
+      if (!styleLoadedRef.current) return;
       const features = [...currentRoutes]
         .sort((a, b) => (a.choiceKey === choice ? 1 : b.choiceKey === choice ? -1 : 0))
         .filter((r) => r.geometry.length >= 2)
@@ -173,44 +186,81 @@ export const MapLibreCommuterMap: React.FC<MapLibreCommuterMapProps> = ({
         return;
       }
 
-      map.addSource('nightmaps-routes', { type: 'geojson', data });
-      map.addLayer({
-        id: 'nightmaps-routes-casing',
-        type: 'line',
-        source: 'nightmaps-routes',
-        layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: {
-          'line-color': '#FFFFFF',
-          'line-width': ['case', ['==', ['get', 'selected'], 1], 9, 6],
-          'line-opacity': 0.9,
-        },
-      });
-      map.addLayer({
-        id: 'nightmaps-routes-line',
-        type: 'line',
-        source: 'nightmaps-routes',
-        layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: {
-          'line-color': [
-            'case',
-            ['==', ['get', 'selected'], 1],
-            SELECTED_ROUTE_COLOR,
-            ALTERNATIVE_ROUTE_COLOR,
-          ],
-          'line-width': ['case', ['==', ['get', 'selected'], 1], 5.5, 4],
-          'line-opacity': ['case', ['==', ['get', 'selected'], 1], 0.96, 0.85],
-        },
-      });
-      map.on('click', 'nightmaps-routes-line', (e: maplibregl.MapLayerMouseEvent) => {
-        const picked = e.features?.[0]?.properties?.choiceKey as CommuterRouteChoice | undefined;
-        if (picked) onSelectChoiceRef.current(picked);
-      });
-      map.on('mouseenter', 'nightmaps-routes-line', () => {
-        map.getCanvas().style.cursor = 'pointer';
-      });
-      map.on('mouseleave', 'nightmaps-routes-line', () => {
-        map.getCanvas().style.cursor = '';
-      });
+      try {
+        map.addSource('nightmaps-routes', { type: 'geojson', data });
+        map.addLayer({
+          id: 'nightmaps-routes-casing',
+          type: 'line',
+          source: 'nightmaps-routes',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': '#FFFFFF',
+            'line-width': ['case', ['==', ['get', 'selected'], 1], 10, 6],
+            'line-opacity': 0.92,
+          },
+        });
+        map.addLayer({
+          id: 'nightmaps-routes-line',
+          type: 'line',
+          source: 'nightmaps-routes',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': [
+              'case',
+              ['==', ['get', 'selected'], 1],
+              SELECTED_ROUTE_COLOR,
+              ALTERNATIVE_ROUTE_COLOR,
+            ],
+            'line-width': ['case', ['==', ['get', 'selected'], 1], 6, 4],
+            'line-opacity': ['case', ['==', ['get', 'selected'], 1], 0.98, 0.85],
+          },
+        });
+        map.on('click', 'nightmaps-routes-line', (e: maplibregl.MapLayerMouseEvent) => {
+          const picked = e.features?.[0]?.properties?.choiceKey as CommuterRouteChoice | undefined;
+          if (picked) onSelectChoiceRef.current(picked);
+        });
+        map.on('mouseenter', 'nightmaps-routes-line', () => {
+          map.getCanvas().style.cursor = 'pointer';
+        });
+        map.on('mouseleave', 'nightmaps-routes-line', () => {
+          map.getCanvas().style.cursor = '';
+        });
+      } catch {
+        // Style may still be transitioning; style.load retries immediately
+      }
+    },
+    [],
+  );
+
+  const syncBuildings3dLayer = useCallback(
+    (map: maplibregl.Map, enabled: boolean, isDark: boolean) => {
+      if (!styleLoadedRef.current || !map.getSource('chennai_vector')) return;
+      const hasLayer = Boolean(map.getLayer('buildings-3d'));
+      if (enabled && !hasLayer) {
+        try {
+          map.addLayer({
+            id: 'buildings-3d',
+            type: 'fill-extrusion',
+            source: 'chennai_vector',
+            'source-layer': 'buildings',
+            minzoom: 15,
+            paint: {
+              'fill-extrusion-color': isDark ? '#2E4348' : '#CFE6E8',
+              'fill-extrusion-height': ['coalesce', ['to-number', ['get', 'height']], 12],
+              'fill-extrusion-base': 0,
+              'fill-extrusion-opacity': 0.85,
+            },
+          });
+        } catch {
+          // Ignore duplicate layer race
+        }
+      } else if (!enabled && hasLayer) {
+        try {
+          map.removeLayer('buildings-3d');
+        } catch {
+          // Ignore missing layer race
+        }
+      }
     },
     [],
   );
@@ -226,6 +276,7 @@ export const MapLibreCommuterMap: React.FC<MapLibreCommuterMapProps> = ({
       buildings3d: details.buildings3d,
       zoom: 14,
     });
+    lastStyleSigRef.current = `${baseType}|${theme}`;
 
     let map: maplibregl.Map;
     try {
@@ -234,7 +285,7 @@ export const MapLibreCommuterMap: React.FC<MapLibreCommuterMapProps> = ({
         style: initialCfg.style,
         center: [80.2358, 13.0111],
         zoom: 14,
-        pitch: details.buildings3d ? 40 : 0,
+        pitch: details.buildings3d ? 35 : 0,
         attributionControl: { compact: true },
       });
     } catch {
@@ -242,13 +293,19 @@ export const MapLibreCommuterMap: React.FC<MapLibreCommuterMapProps> = ({
       return;
     }
 
-    map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'bottom-right');
-    map.on('load', () => {
+    const onStyleReady = () => {
+      styleLoadedRef.current = true;
+      // Immediately restore routes & 3D buildings whenever initial load or setStyle completes
+      syncRouteLayers(map, routesRef.current, selectedChoiceRef.current);
+      syncBuildings3dLayer(map, details.buildings3d && map.getZoom() >= 15, theme === 'dark');
       setStyleReadySeq((n) => n + 1);
-    });
-    map.on('style.load', () => {
-      setStyleReadySeq((n) => n + 1);
-    });
+    };
+
+    if (typeof window !== 'undefined' && window.matchMedia?.('(min-width: 768px)').matches) {
+      map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'bottom-right');
+    }
+    map.on('load', onStyleReady);
+    map.on('style.load', onStyleReady);
     map.on('zoomend', () => {
       setCurrentZoom(Number(map.getZoom().toFixed(2)));
     });
@@ -265,52 +322,101 @@ export const MapLibreCommuterMap: React.FC<MapLibreCommuterMapProps> = ({
 
     mapRef.current = map;
     return () => {
+      styleLoadedRef.current = false;
+      stepMarkerRef.current?.remove();
+      stepMarkerRef.current = null;
       markersRef.current.forEach((m) => m.remove());
       markersRef.current = [];
       map.remove();
       mapRef.current = null;
     };
-  }, []);
+  }, [syncRouteLayers, syncBuildings3dLayer]);
 
-  const lastStyleSigRef = useRef<string>('');
-  const showBuildings3d = details.buildings3d && currentZoom >= 15;
+  // Only call setStyle when baseType or theme actually changes (never mid-zoom!)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    const sig = `${baseType}|${theme}|${showBuildings3d ? 1 : 0}`;
-    if (!lastStyleSigRef.current) {
-      lastStyleSigRef.current = sig;
-      return;
-    }
+    const sig = `${baseType}|${theme}`;
     if (lastStyleSigRef.current === sig) return;
     lastStyleSigRef.current = sig;
+    styleLoadedRef.current = false;
     const cfg = resolveVectorMapConfig({
       pmtilesUrl: PMTILES_URL,
       baseType,
       theme,
       buildings3d: details.buildings3d,
-      zoom: currentZoom,
+      zoom: map.getZoom(),
     });
     map.setStyle(cfg.style, { diff: false });
-    map.easeTo({ pitch: showBuildings3d ? 45 : 0, duration: 220 });
-  }, [baseType, theme, showBuildings3d]);
+  }, [baseType, theme]);
 
-  // Sync routes & camera fit
+  // Toggle 3D extrusion layer dynamically on pmtiles vector maps without reloading tiles
+  const showBuildings3d = details.buildings3d && currentZoom >= 15;
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map || !styleLoadedRef.current) return;
+    syncBuildings3dLayer(map, showBuildings3d, theme === 'dark');
+    if (map.getSource('chennai_vector')) {
+      map.easeTo({ pitch: showBuildings3d ? 45 : 0, duration: 220 });
+    }
+  }, [showBuildings3d, theme, styleReadySeq, syncBuildings3dLayer]);
+
+  // Sync routes & camera fit (padding respects mobile sheet / HUD)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleLoadedRef.current) return;
     syncRouteLayers(map, routes, selectedChoice);
 
     const active = routes.find((r) => r.choiceKey === selectedChoice) ?? routes[0];
-    if (!active || active.geometry.length < 2 || hasActivePlaceFocus) return;
+    if (!active || active.geometry.length < 2 || hasActivePlaceFocus || focusStep) return;
     const sig = `${active.geometry[0].lat.toFixed(4)},${active.geometry[0].lng.toFixed(4)}->${active.geometry[active.geometry.length - 1].lat.toFixed(4)},${active.geometry[active.geometry.length - 1].lng.toFixed(4)}`;
     if (lastFittedSigRef.current === sig) return;
     lastFittedSigRef.current = sig;
 
     const bounds = new maplibregl.LngLatBounds();
     active.geometry.forEach((p) => bounds.extend([p.lng, p.lat]));
-    map.fitBounds(bounds, { padding: 56, maxZoom: 16, duration: 400 });
-  }, [routes, selectedChoice, styleReadySeq, hasActivePlaceFocus, syncRouteLayers]);
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+    map.fitBounds(bounds, {
+      padding: isMobile
+        ? { top: 120, right: 44, bottom: bottomClearance === 'sheet' ? 300 : 120, left: 44 }
+        : { top: 72, right: 72, bottom: 72, left: 72 },
+      maxZoom: 16,
+      duration: 420,
+    });
+  }, [routes, selectedChoice, styleReadySeq, hasActivePlaceFocus, focusStep, bottomClearance, syncRouteLayers]);
+
+  // Smoothly focus active navigation turn with highlighted maneuver ring
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (!focusStep) {
+      stepMarkerRef.current?.remove();
+      stepMarkerRef.current = null;
+      return;
+    }
+    const { position, heading, seq } = focusStep;
+    if (!Number.isFinite(position.lat) || !Number.isFinite(position.lng)) return;
+
+    if (!stepMarkerRef.current) {
+      const el = makeDotMarker('#004F54', 22, focusStep.label || 'Next turn', '#8CE0E5');
+      stepMarkerRef.current = new maplibregl.Marker({ element: el })
+        .setLngLat([position.lng, position.lat])
+        .addTo(map);
+    } else {
+      stepMarkerRef.current.setLngLat([position.lng, position.lat]);
+    }
+
+    if (seq !== lastStepFocusSeqRef.current) {
+      lastStepFocusSeqRef.current = seq;
+      map.easeTo({
+        center: [position.lng, position.lat],
+        zoom: Math.max(map.getZoom(), 16.5),
+        bearing: typeof heading === 'number' && Number.isFinite(heading) ? heading : map.getBearing(),
+        pitch: 35,
+        duration: 500,
+      });
+    }
+  }, [focusStep]);
 
   // Sync markers (DOM textContent/title only — zero HTML interpolation)
   useEffect(() => {
@@ -350,7 +456,7 @@ export const MapLibreCommuterMap: React.FC<MapLibreCommuterMapProps> = ({
       pushMarker(origin.position, makeDotMarker('#007B83', 14, origin.label), origin.label);
     }
     if (destination) {
-      pushMarker(destination.position, makeDotMarker('#D93025', 16, destination.label), destination.label);
+      pushMarker(destination.position, makeDotMarker('#D93025', 18, destination.label), destination.label);
     }
     if (userGps) {
       pushMarker(userGps, makeDotMarker('#1A73E8', 15, 'Your Location'));
@@ -417,6 +523,12 @@ export const MapLibreCommuterMap: React.FC<MapLibreCommuterMapProps> = ({
 
   const activeDetailsCount = countActiveMapDetails(details);
   const activeMode = resolveVectorMapConfig({ pmtilesUrl: PMTILES_URL, baseType, theme }).mode;
+  const mobileBottomClass =
+    bottomClearance === 'hud'
+      ? 'bottom-[104px]'
+      : bottomClearance === 'sheet'
+        ? 'bottom-[48dvh]'
+        : 'bottom-6';
 
   return (
     <div
@@ -430,7 +542,7 @@ export const MapLibreCommuterMap: React.FC<MapLibreCommuterMapProps> = ({
       <div ref={containerRef} className="w-full h-full" />
 
       {showSearchAreaButton && onSearchThisArea && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-[460]">
+        <div className="absolute top-[116px] md:top-14 left-1/2 -translate-x-1/2 z-[460]">
           <button
             type="button"
             onClick={onSearchThisArea}
@@ -445,31 +557,40 @@ export const MapLibreCommuterMap: React.FC<MapLibreCommuterMapProps> = ({
       {gpsNotice && (
         <div
           role="status"
-          className="absolute bottom-24 left-1/2 -translate-x-1/2 z-[460] max-w-[90vw] px-3.5 py-2 rounded-full bg-white/95 dark:bg-[#282A2D]/95 text-[11.5px] font-medium text-[#1F1F1F] dark:text-[#E8EAED] gmap-shadow"
+          className="absolute top-[118px] md:top-16 left-1/2 -translate-x-1/2 z-[460] max-w-[90vw] px-3.5 py-2 rounded-full bg-[#1F1F1F]/92 dark:bg-[#282A2D]/95 text-[11.5px] font-medium text-white gmap-shadow text-center"
         >
           {gpsNotice}
         </div>
       )}
 
-      {/* Map Layers Popover Trigger */}
-      <div ref={layersWrapRef} className="absolute bottom-4 left-3 z-[470]">
+      {/* Map Layers Popover Trigger — hidden on mobile during Live Walk HUD so right rail stays unobstructed */}
+      <div
+        ref={layersWrapRef}
+        className={`${bottomClearance === 'hud' ? 'hidden md:block ' : ''}absolute right-3 top-[116px] md:right-auto md:top-auto md:left-4 md:bottom-6 ${
+          layersOpen ? 'z-[720]' : 'z-[435]'
+        }`}
+      >
         <button
           type="button"
           onClick={() => setLayersOpen((prev) => !prev)}
           aria-expanded={layersOpen}
           data-testid="map-layers-btn"
-          className="relative h-11 px-3 rounded-xl bg-white dark:bg-[#282A2D] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] text-[#1F1F1F] dark:text-[#E8EAED] gmap-shadow inline-flex items-center gap-1.5 text-xs font-semibold"
+          className={`relative h-10 md:h-11 px-3 rounded-full md:rounded-xl gmap-shadow inline-flex items-center gap-1.5 text-xs font-semibold transition-colors ${
+            layersOpen
+              ? 'bg-[#007B83] text-white'
+              : 'bg-white dark:bg-[#282A2D] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] text-[#1F1F1F] dark:text-[#E8EAED]'
+          }`}
         >
-          <Layers className="w-4 h-4 text-[#007B83] dark:text-[#56C8D0]" aria-hidden="true" />
-          <span>{t(lang, 'layersTitle')}</span>
+          <Layers className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span className="hidden md:inline">{t(lang, 'layersTitle')}</span>
           {activeDetailsCount > 0 && (
-            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#007B83] text-white text-[10px] font-bold inline-flex items-center justify-center">
+            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#004F54] text-white text-[10px] font-bold inline-flex items-center justify-center">
               {activeDetailsCount}
             </span>
           )}
         </button>
         {layersOpen && (
-          <div className="mt-2">
+          <div className="absolute right-0 top-full mt-2 md:right-auto md:top-auto md:left-0 md:bottom-full md:mt-0 md:mb-2">
             <MapLayersPanel
               lang={lang}
               baseType={baseType}
@@ -494,8 +615,8 @@ export const MapLibreCommuterMap: React.FC<MapLibreCommuterMapProps> = ({
         )}
       </div>
 
-      {/* Home & GPS Focus Buttons */}
-      <div className="absolute bottom-28 right-2.5 z-[460] flex flex-col gap-2">
+      {/* Home & GPS Focus Buttons (lifted cleanly above mobile bottom sheet / HUD bar and desktop NavigationControl) */}
+      <div className={`absolute right-3 ${mobileBottomClass} md:bottom-[140px] z-[435] flex flex-col gap-2 transition-all duration-200`}>
         {homePlace && (
           <button
             type="button"
@@ -504,7 +625,7 @@ export const MapLibreCommuterMap: React.FC<MapLibreCommuterMapProps> = ({
             }
             aria-label={t(lang, 'goHome')}
             title={t(lang, 'goHome')}
-            className="w-9 h-9 rounded-full bg-white dark:bg-[#282A2D] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] text-[#007B83] dark:text-[#56C8D0] gmap-shadow flex items-center justify-center"
+            className="w-10 h-10 rounded-full bg-white dark:bg-[#282A2D] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] text-[#007B83] dark:text-[#56C8D0] gmap-shadow flex items-center justify-center"
           >
             <Home className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -515,7 +636,7 @@ export const MapLibreCommuterMap: React.FC<MapLibreCommuterMapProps> = ({
           disabled={gpsBusy}
           aria-label={t(lang, 'myLocation')}
           title={t(lang, 'myLocation')}
-          className="w-9 h-9 rounded-full bg-white dark:bg-[#282A2D] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] text-[#1A73E8] gmap-shadow flex items-center justify-center disabled:opacity-60"
+          className="w-10 h-10 rounded-full bg-white dark:bg-[#282A2D] hover:bg-[#F2F5F7] dark:hover:bg-[#35373B] text-[#1A73E8] gmap-shadow flex items-center justify-center disabled:opacity-60"
         >
           <Crosshair className="w-4 h-4" aria-hidden="true" />
         </button>

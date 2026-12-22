@@ -2,20 +2,26 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
+  ArrowUp,
   BellRing,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Compass,
+  CornerUpLeft,
+  CornerUpRight,
   Eye,
+  Flag,
   Link2,
   MessageSquare,
   Mic,
   MicOff,
-  Navigation,
   PhoneCall,
   Radio,
   RefreshCw,
+  RotateCcw,
   Share2,
   Volume2,
   VolumeX,
@@ -27,10 +33,13 @@ import {
   buildGuardianTrackingUrl,
   buildSmsAlertUrl,
   buildWhatsAppAlertUrl,
+  coalesceRouteSteps,
   evaluateLiveWalkGuidance,
   formatVoiceTurnInstruction,
+  getManeuverKind,
   resolveStepCoordinate,
   shouldAutoReroute,
+  type ManeuverKind,
 } from '../domain/liveWalkGuidance';
 import { matchVoiceEmergencyCommand } from '../domain/safety';
 import type { LatLng } from '../domain/types';
@@ -69,9 +78,18 @@ interface LiveWalkHudProps {
   onUpdateUserGps: (pos: LatLng) => void;
   onRerouteFromCurrentPos: (pos: LatLng) => void;
   onOpenStreetView: (target: StreetViewTarget) => void;
+  onFocusStep?: (step: { position: LatLng; heading?: number; label?: string } | null) => void;
   onOpenSos: () => void;
   onArrivedSafe: () => void;
   onStopHud: () => void;
+}
+
+function TurnArrowIcon({ kind, className }: { kind: ManeuverKind; className?: string }) {
+  if (kind === 'left' || kind === 'slight-left') return <CornerUpLeft className={className} aria-hidden="true" />;
+  if (kind === 'right' || kind === 'slight-right') return <CornerUpRight className={className} aria-hidden="true" />;
+  if (kind === 'uturn') return <RotateCcw className={className} aria-hidden="true" />;
+  if (kind === 'arrive') return <Flag className={className} aria-hidden="true" />;
+  return <ArrowUp className={className} aria-hidden="true" />;
 }
 
 function formatDist(metres: string): string {
@@ -126,10 +144,13 @@ export const LiveWalkHud: React.FC<LiveWalkHudProps> = ({
   onUpdateUserGps,
   onRerouteFromCurrentPos,
   onOpenStreetView,
+  onFocusStep,
   onOpenSos,
   onArrivedSafe,
   onStopHud,
 }) => {
+  const cleanSteps = useMemo(() => coalesceRouteSteps(route.steps), [route.steps]);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [livePos, setLivePos] = useState<LatLng>(userGps ?? origin.position);
   const [manualStepIndex, setManualStepIndex] = useState<number>(0);
   const [stationarySeconds, setStationarySeconds] = useState<number>(0);
@@ -187,10 +208,10 @@ export const LiveWalkHud: React.FC<LiveWalkHudProps> = ({
     }
   }, [userGps?.lat, userGps?.lng]);
 
-  // Reset step index when route changes (e.g. after auto-reroute)
+  // Reset step index when route changes (e.g. after auto-reroute or destination switch)
   useEffect(() => {
     setManualStepIndex(0);
-  }, [route.geometry.length, route.distanceMetres]);
+  }, [route.geometry.length, route.distanceMetres, destination.label]);
 
   // Screen Wake Lock API: keep screen lit while Live Walk HUD is open
   useEffect(() => {
@@ -273,12 +294,27 @@ export const LiveWalkHud: React.FC<LiveWalkHudProps> = ({
 
   const guidance = evaluateLiveWalkGuidance({
     currentPos: livePos,
-    steps: route.steps,
+    steps: cleanSteps,
     geometry: route.geometry,
     destinationPos: destination.position,
     currentStepIndex: manualStepIndex,
     stationarySeconds,
   });
+
+  // Keep map camera smoothly centered on the active turn (Google Maps-style navigation follow)
+  const onFocusStepRef = useRef(onFocusStep);
+  onFocusStepRef.current = onFocusStep;
+  useEffect(() => {
+    const pos =
+      guidance.lookAheadLocation ??
+      resolveStepCoordinate(cleanSteps, guidance.activeStepIndex, route.geometry) ??
+      destination.position;
+    onFocusStepRef.current?.({
+      position: pos,
+      heading: guidance.lookAheadHeading,
+      label: guidance.activeStep?.instruction || destination.label,
+    });
+  }, [guidance.activeStepIndex, cleanSteps.length, destination.label, destination.position.lat, destination.position.lng]);
 
   // Sync automatic forward step progression when GPS advances past a turn
   useEffect(() => {
@@ -655,13 +691,20 @@ export const LiveWalkHud: React.FC<LiveWalkHudProps> = ({
     user?.displayName,
   ]);
 
-  const totalSteps = route.steps.length;
+  const totalSteps = cleanSteps.length;
   const activeStep = guidance.activeStep;
+  const activeKind = guidance.hasArrived
+    ? 'arrive'
+    : getManeuverKind(activeStep?.instruction || '', activeStep?.maneuver);
+  const etaClockLabel = new Date(Date.now() + guidance.remainingMinutes * 60_000).toLocaleTimeString(
+    [],
+    { hour: 'numeric', minute: '2-digit' },
+  );
 
   const handlePreviewCurrentTurn = () => {
     const pos =
       guidance.lookAheadLocation ??
-      resolveStepCoordinate(route.steps, guidance.activeStepIndex, route.geometry) ??
+      resolveStepCoordinate(cleanSteps, guidance.activeStepIndex, route.geometry) ??
       destination.position;
 
     onOpenStreetView({
@@ -728,331 +771,359 @@ export const LiveWalkHud: React.FC<LiveWalkHudProps> = ({
   };
 
   return (
-    <section
-      aria-label="Live walking guidance"
-      data-testid="live-walk-hud"
-      className="absolute top-3 left-3 right-3 md:left-4 md:right-auto md:w-[424px] z-[520] rounded-2xl bg-[#004F54] text-white gmap-shadow-lg border border-white/15 overflow-hidden"
-    >
-      {/* Top Turn-by-Turn Banner */}
-      <div className="px-4 py-3 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#8CE0E5] min-w-0">
-            <Radio className="w-3.5 h-3.5 animate-pulse shrink-0" aria-hidden="true" />
-            <span className="truncate">
-              {gpsStatus === 'tracking'
-                ? lang === 'ta'
-                  ? 'நேரடி நடை வழிகாட்டி'
-                  : 'Live Walk Guidance'
-                : 'Route Preview Mode'}
-            </span>
-            {totalSteps > 0 && (
-              <span className="text-white/75 normal-case tabular-nums shrink-0">
-                · Step {guidance.activeStepIndex + 1}/{totalSteps}
-              </span>
-            )}
-            {wakeLockActive && (
-              <span className="text-[10px] text-[#B9E8EC] normal-case shrink-0" title="Screen kept awake">
-                · Screen On
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={onStopHud}
-            aria-label="Exit live walking guidance"
-            className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Active Maneuver */}
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#007B83] flex items-center justify-center shrink-0 mt-0.5 shadow-inner">
-            <Navigation className="w-5 h-5 text-white" aria-hidden="true" />
+    <>
+      {/* 1. Compact Google Maps-style Top Maneuver Banner + Auto-Flowing Right Action Rail */}
+      <div className="pointer-events-none absolute top-3 left-3 right-3 md:left-4 md:right-4 z-[520] flex flex-col gap-2.5 md:block">
+      <section
+        aria-label="Live walking guidance"
+        data-testid="live-walk-hud"
+        className="pointer-events-auto w-full md:w-[396px] rounded-2xl overflow-hidden gmap-shadow-lg text-white"
+      >
+        <div className="bg-[#004F54] px-3.5 py-3 flex items-center gap-3">
+          <div className="w-11 h-11 rounded-xl bg-[#007B83] flex items-center justify-center shrink-0">
+            <TurnArrowIcon kind={activeKind} className="w-6 h-6 text-white" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="text-[15px] font-bold leading-snug">
+            <div className="text-[19px] font-bold leading-tight tabular-nums">
               {guidance.hasArrived
-                ? `Arrived near ${destination.label}`
+                ? `Arrived`
+                : formatDist(guidance.distanceToStepEndMetres)}
+            </div>
+            <div className="text-[13px] font-medium text-[#E5F7F8] leading-snug line-clamp-2">
+              {guidance.hasArrived
+                ? `Near ${destination.label}`
                 : activeStep?.instruction || `Head toward ${destination.label}`}
             </div>
-            <div className="mt-0.5 text-xs text-[#C8ECF0] flex flex-wrap items-center gap-2 tabular-nums">
-              <span>{formatDist(guidance.distanceToStepEndMetres)} to turn</span>
-              <span>·</span>
-              <span>
-                {guidance.remainingMinutes} min ({formatDist(guidance.remainingDistanceMetres)}) left
-              </span>
-            </div>
           </div>
-        </div>
-
-        {/* Eyes-Free Voice Nav, Hands-Free Voice SOS & Check-In Controls */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-1">
-          {speechSynthSupported && (
-            <button
-              type="button"
-              onClick={() => {
-                setVoiceNavEnabled((prev) => {
-                  const next = !prev;
-                  if (!next) {
-                    try {
-                      window.speechSynthesis.cancel();
-                    } catch {
-                      // Ignore
-                    }
-                  } else {
-                    lastSpokenStepKeyRef.current = '';
-                  }
-                  return next;
-                });
-              }}
-              aria-pressed={voiceNavEnabled}
-              data-testid="hud-voice-nav-btn"
-              className={`h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
-                voiceNavEnabled
-                  ? 'bg-[#8CE0E5] text-[#00363A]'
-                  : 'bg-white/12 hover:bg-white/20 text-white'
-              }`}
-            >
-              {voiceNavEnabled ? (
-                <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
-              ) : (
-                <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
-              )}
-              <span>{voiceNavEnabled ? 'Voice Nav On' : 'Voice Nav'}</span>
-            </button>
-          )}
-
-          {speechRecSupported && (
-            <button
-              type="button"
-              onClick={() => {
-                setVoiceSosHeard(null);
-                setVoiceSosEnabled((prev) => !prev);
-              }}
-              aria-pressed={voiceSosEnabled}
-              data-testid="hud-voice-sos-btn"
-              className={`h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
-                voiceSosEnabled
-                  ? 'bg-[#FCE8E6] text-[#A50E0E]'
-                  : 'bg-white/12 hover:bg-white/20 text-white'
-              }`}
-            >
-              {voiceSosEnabled ? (
-                <Mic className="w-3.5 h-3.5 animate-pulse" aria-hidden="true" />
-              ) : (
-                <MicOff className="w-3.5 h-3.5" aria-hidden="true" />
-              )}
-              <span>{voiceSosEnabled ? 'Listening SOS' : 'Voice SOS'}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => launchCheckInCountdown('manual_checkin')}
-            data-testid="hud-checkin-btn"
-            className="h-7 px-2.5 rounded-full bg-white/12 hover:bg-white/20 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-colors"
-          >
-            <BellRing className="w-3.5 h-3.5 text-[#8CE0E5]" aria-hidden="true" />
-            <span>Check-In</span>
-          </button>
-
-          {guardianTrackingUrl && (
-            <span
-              data-testid="hud-guardian-live-badge"
-              className="ml-auto text-[10.5px] font-medium text-[#8CE0E5] inline-flex items-center gap-1"
-            >
-              <Link2 className="w-3 h-3" aria-hidden="true" />
-              Live link ready
-            </span>
-          )}
-        </div>
-
-        {voiceSosHeard && (
-          <div className="text-[11px] text-[#FEF7E0] bg-black/20 rounded-lg px-2.5 py-1">
-            {voiceSosHeard}
-          </div>
-        )}
-        {guardianStatusNote && (
-          <div className="text-[11px] text-[#C8ECF0]">{guardianStatusNote}</div>
-        )}
-
-        {/* Next Turn Preview + Manual Step Look-Ahead Controls */}
-        <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/15">
-          <div className="min-w-0 text-[11.5px] text-white/80 truncate flex items-center gap-1.5">
-            <Compass className="w-3.5 h-3.5 text-[#8CE0E5] shrink-0" aria-hidden="true" />
-            <span className="truncate">
-              {guidance.nextStep
-                ? `Then: ${guidance.nextStep.instruction}`
-                : `Destination: ${destination.label}`}
-            </span>
-          </div>
-
           {totalSteps > 1 && (
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex flex-col gap-1 shrink-0">
+              <button
+                type="button"
+                disabled={guidance.activeStepIndex >= totalSteps - 1}
+                onClick={() => setManualStepIndex(Math.min(totalSteps - 1, guidance.activeStepIndex + 1))}
+                aria-label="Next walking step"
+                className="w-7 h-7 rounded-lg bg-white/12 hover:bg-white/22 disabled:opacity-35 flex items-center justify-center"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
               <button
                 type="button"
                 disabled={guidance.activeStepIndex <= 0}
                 onClick={() => setManualStepIndex(Math.max(0, guidance.activeStepIndex - 1))}
                 aria-label="Previous walking step"
-                className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-35 flex items-center justify-center"
+                className="w-7 h-7 rounded-lg bg-white/12 hover:bg-white/22 disabled:opacity-35 flex items-center justify-center"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <button
-                type="button"
-                disabled={guidance.activeStepIndex >= totalSteps - 1}
-                onClick={() =>
-                  setManualStepIndex(Math.min(totalSteps - 1, guidance.activeStepIndex + 1))
-                }
-                aria-label="Next walking step"
-                className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-35 flex items-center justify-center"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
             </div>
           )}
         </div>
-      </div>
 
-      {/* Auto-Rerouting / Off-Route Banner */}
-      {(reroutingNotice || guidance.isOffRoute) && (
-        <div className="px-4 py-2 bg-[#FEF7E0] text-[#7A4100] text-xs font-semibold flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 min-w-0">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
+        <div className="bg-[#003B3F] px-3.5 py-1.5 flex items-center justify-between gap-2 text-[11.5px] text-[#B9E8EC]">
+          <span className="truncate inline-flex items-center gap-1.5 min-w-0">
+            <Compass className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate">
-              {reroutingNotice ||
-                `Off route by ${formatDist(guidance.offRouteMetres)} — return to main road or reroute.`}
+              {guidance.nextStep
+                ? `Then: ${guidance.nextStep.instruction}`
+                : `Toward ${destination.label}`}
             </span>
           </span>
-          <button
-            type="button"
-            onClick={handleManualReroute}
-            className="shrink-0 h-6 px-2.5 rounded-full bg-[#7A4100] text-white text-[11px] font-semibold inline-flex items-center gap-1"
-          >
-            <RefreshCw className="w-3 h-3" />
-            Reroute
-          </button>
+          <span className="tabular-nums shrink-0 text-white/80">
+            {totalSteps > 0 ? `${guidance.activeStepIndex + 1}/${totalSteps}` : 'Live'}
+            {gpsStatus === 'tracking' ? ' · GPS' : ' · Preview'}
+            {wakeLockActive ? ' · Awake' : ''}
+          </span>
         </div>
-      )}
 
-      {/* 60-Second Prolonged-Stop / Voice SOS Check-In Countdown Panel */}
-      {checkInReason && (
-        <div
-          role="alertdialog"
-          aria-label="Safety check-in countdown"
-          data-testid="hud-checkin-countdown"
-          className="px-4 py-3 bg-[#FCE8E6] text-[#7A120D] border-t border-[#D93025]/25 space-y-2.5"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-xs font-bold flex items-center gap-1.5">
-                <BellRing className="w-4 h-4 text-[#D93025] animate-bounce" />
-                {checkInSecondsLeft > 0
-                  ? `Are you okay? Escalating in ${checkInSecondsLeft}s`
-                  : 'Check-In Timer Reached 0s — Send Alert Now'}
-              </div>
-              <p className="text-[11px] text-[#7A120D]/85 mt-0.5">
-                {checkInReason === 'prolonged_stop'
-                  ? 'Stationary for 4+ minutes during your night walk.'
-                  : checkInReason === 'voice_sos'
-                    ? 'Emergency voice phrase detected.'
-                    : 'Manual safety check-in countdown active.'}
-              </p>
-            </div>
+        {(reroutingNotice || guidance.isOffRoute) && (
+          <div className="px-3.5 py-2 bg-[#FEF7E0] text-[#7A4100] text-xs font-semibold flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 min-w-0">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span className="truncate">
+                {reroutingNotice || `Off route (${formatDist(guidance.offRouteMetres)})`}
+              </span>
+            </span>
             <button
               type="button"
-              onClick={handleImOkay}
-              data-testid="hud-im-okay-btn"
-              className="h-8 px-3 rounded-full bg-[#146C2E] hover:bg-[#0F5323] text-white text-xs font-bold shrink-0"
+              onClick={handleManualReroute}
+              className="shrink-0 h-6 px-2.5 rounded-full bg-[#7A4100] text-white text-[11px] font-semibold inline-flex items-center gap-1"
             >
-              I'm Okay
+              <RefreshCw className="w-3 h-3" />
+              Reroute
             </button>
           </div>
+        )}
 
-          {serverSmsNote && (
-            <div className="text-[11px] font-medium bg-white/80 rounded-lg px-2.5 py-1.5 text-[#5F2120]">
-              {serverSmsNote}
+        {checkInReason && (
+          <div
+            role="alertdialog"
+            aria-label="Safety check-in countdown"
+            data-testid="hud-checkin-countdown"
+            className="px-3.5 py-3 bg-[#FCE8E6] text-[#7A120D] space-y-2"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold flex items-center gap-1.5">
+                  <BellRing className="w-4 h-4 text-[#D93025] animate-bounce" />
+                  {checkInSecondsLeft > 0
+                    ? `Check-in: ${checkInSecondsLeft}s left`
+                    : 'Send SOS Alert Now'}
+                </div>
+                <p className="text-[11px] text-[#7A120D]/85 mt-0.5">
+                  {checkInReason === 'prolonged_stop'
+                    ? 'Stationary for 4+ minutes.'
+                    : checkInReason === 'voice_sos'
+                      ? 'Emergency voice phrase detected.'
+                      : 'Safety countdown active.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleImOkay}
+                data-testid="hud-im-okay-btn"
+                className="h-8 px-3 rounded-full bg-[#146C2E] text-white text-xs font-bold shrink-0"
+              >
+                I'm Okay
+              </button>
             </div>
-          )}
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <a
-              href={whatsAppUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="hud-whatsapp-alert-link"
-              className="h-8 px-3 rounded-full bg-[#128C7E] hover:bg-[#0D6E63] text-white text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-              WhatsApp SOS
-            </a>
-            <a
-              href={smsUrl}
-              data-testid="hud-sms-alert-link"
-              className="h-8 px-3 rounded-full bg-[#1F1F1F] hover:bg-black text-white text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-              SMS SOS
-            </a>
-            <a
-              href="tel:112"
-              className="h-8 px-3 rounded-full bg-[#D93025] hover:bg-[#B31412] text-white text-xs font-bold inline-flex items-center gap-1"
-            >
-              <PhoneCall className="w-3.5 h-3.5" />
-              Call 112
-            </a>
+            {serverSmsNote && (
+              <div className="text-[11px] font-medium bg-white/80 rounded-lg px-2.5 py-1.5 text-[#5F2120]">
+                {serverSmsNote}
+              </div>
+            )}
+            <div className="flex flex-wrap gap-1.5">
+              <a
+                href={whatsAppUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="hud-whatsapp-alert-link"
+                className="h-8 px-3 rounded-full bg-[#128C7E] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                WhatsApp
+              </a>
+              <a
+                href={smsUrl}
+                data-testid="hud-sms-alert-link"
+                className="h-8 px-3 rounded-full bg-[#1F1F1F] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                SMS
+              </a>
+              <a
+                href="tel:112"
+                className="h-8 px-3 rounded-full bg-[#D93025] text-white text-xs font-bold inline-flex items-center gap-1"
+              >
+                <PhoneCall className="w-3.5 h-3.5" />
+                112
+              </a>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </section>
 
-      {/* Action Footer: Street View Turn Preview, Guardian Share Link, Arrived Safe, SOS */}
-      <div className="px-3 py-2.5 bg-white dark:bg-[#1F2022] text-[#1F1F1F] dark:text-[#E8EAED] flex flex-wrap items-center gap-1.5">
+      {/* 2. Minimal Right-Side Action Rail (flows cleanly below banner on mobile; below utility bar on desktop) */}
+      <div className="pointer-events-auto self-end md:absolute md:right-0 md:top-[48px] flex flex-col gap-2">
+        {speechSynthSupported && (
+          <button
+            type="button"
+            onClick={() => {
+              setVoiceNavEnabled((prev) => {
+                const next = !prev;
+                if (!next) {
+                  try {
+                    window.speechSynthesis.cancel();
+                  } catch {
+                    // Ignore
+                  }
+                } else {
+                  lastSpokenStepKeyRef.current = '';
+                }
+                return next;
+              });
+            }}
+            aria-pressed={voiceNavEnabled}
+            aria-label={voiceNavEnabled ? 'Mute voice guidance' : 'Enable voice guidance'}
+            data-testid="hud-voice-nav-btn"
+            className={`w-11 h-11 rounded-full gmap-shadow flex items-center justify-center transition-colors ${
+              voiceNavEnabled
+                ? 'bg-[#007B83] text-white'
+                : 'bg-white dark:bg-[#1F2022] text-[#1F1F1F] dark:text-[#E8EAED]'
+            }`}
+          >
+            {voiceNavEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
+          </button>
+        )}
         <button
           type="button"
           onClick={handlePreviewCurrentTurn}
+          aria-label="Preview current turn"
           data-testid="hud-streetview-btn"
-          className="h-8 px-3 rounded-full bg-[#D3F0F4] hover:bg-[#C2E8EE] dark:bg-[#1E3B3F] text-[#004F54] dark:text-[#8CE0E5] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+          className="w-11 h-11 rounded-full bg-white dark:bg-[#1F2022] text-[#007B83] dark:text-[#56C8D0] gmap-shadow flex items-center justify-center"
         >
-          <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Street View</span>
+          <Eye className="w-5 h-5" aria-hidden="true" />
         </button>
-
-        <button
-          type="button"
-          onClick={() => void handleShareGuardianLink()}
-          data-testid="hud-share-guardian-btn"
-          className="h-8 px-3 rounded-full bg-[#F2F5F7] hover:bg-[#E3E8EC] dark:bg-[#282A2D] text-[#1F1F1F] dark:text-[#E8EAED] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
-        >
-          <Share2 className="w-3.5 h-3.5 text-[#007B83] dark:text-[#56C8D0]" aria-hidden="true" />
-          <span>
-            {shareCopied
-              ? 'Link Copied!'
-              : guardianTrackingUrl
-                ? 'Guardian Link'
-                : 'Share Pin'}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => void handleConfirmArrivedSafe()}
-          className="h-8 px-3 rounded-full bg-[#007B83] hover:bg-[#00636A] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
-        >
-          <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Arrived</span>
-        </button>
-
         <button
           type="button"
           onClick={onOpenSos}
-          className="ml-auto h-8 px-3 rounded-full bg-[#D93025] hover:bg-[#B31412] text-white text-xs font-bold inline-flex items-center gap-1 transition-colors"
+          aria-label="Emergency SOS"
+          className="w-11 h-11 rounded-full bg-[#D93025] hover:bg-[#B31412] text-white gmap-shadow flex items-center justify-center font-bold text-[11px]"
         >
-          <PhoneCall className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>SOS</span>
+          SOS
         </button>
       </div>
-    </section>
+      </div>
+
+      {/* 3. Compact Bottom ETA Bar + Expandable Steps & Safety Drawer */}
+      <div className="absolute left-0 right-0 bottom-0 md:left-4 md:right-auto md:bottom-4 md:w-[396px] z-[520] rounded-t-3xl md:rounded-2xl bg-white dark:bg-[#16191D] border-t md:border border-[#E2E8EC] dark:border-[#2A3036] gmap-shadow-lg overflow-hidden text-[#1F1F1F] dark:text-[#F1F3F4]">
+        <div className="px-4 py-3 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setDrawerOpen((p) => !p)}
+            aria-expanded={drawerOpen}
+            className="min-w-0 flex-1 text-left flex items-center gap-2.5"
+          >
+            <div className="min-w-0">
+              <div className="text-[18px] font-bold leading-tight tabular-nums text-[#007B83] dark:text-[#56C8D0]">
+                {guidance.hasArrived ? 'Arrived' : `${guidance.remainingMinutes} min`}
+                {!guidance.hasArrived && (
+                  <span className="ml-2 text-xs font-medium text-[#5E6368] dark:text-[#9AA0A6]">
+                    {formatDist(guidance.remainingDistanceMetres)} · {etaClockLabel}
+                  </span>
+                )}
+              </div>
+              <div className="text-[11.5px] text-[#5E6368] dark:text-[#9AA0A6] truncate">
+                {destination.label}
+                {guardianTrackingUrl ? ' · Live link active' : ''}
+              </div>
+            </div>
+            {drawerOpen ? (
+              <ChevronDown className="w-4 h-4 text-[#5E6368] shrink-0" />
+            ) : (
+              <ChevronUp className="w-4 h-4 text-[#5E6368] shrink-0" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onStopHud}
+            aria-label="Exit live walking guidance"
+            className="h-9 px-3.5 rounded-full bg-[#F2F5F7] hover:bg-[#E3E8EC] dark:bg-[#24292F] text-xs font-semibold inline-flex items-center gap-1 shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+            <span>Exit</span>
+          </button>
+        </div>
+
+        {drawerOpen && (
+          <div className="px-4 pb-4 pt-2 border-t border-[#E2E8EC] dark:border-[#2A3036] space-y-3 max-h-[48dvh] overflow-y-auto">
+            {/* Safety Actions Row */}
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleShareGuardianLink()}
+                data-testid="hud-share-guardian-btn"
+                className="h-8 px-3 rounded-full bg-[#D3F0F4] dark:bg-[#1E3B3F] text-[#004F54] dark:text-[#8CE0E5] text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>{shareCopied ? 'Copied' : guardianTrackingUrl ? 'Share live link' : 'Share pin'}</span>
+              </button>
+              {speechRecSupported && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVoiceSosHeard(null);
+                    setVoiceSosEnabled((prev) => !prev);
+                  }}
+                  aria-pressed={voiceSosEnabled}
+                  data-testid="hud-voice-sos-btn"
+                  className={`h-8 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 ${
+                    voiceSosEnabled
+                      ? 'bg-[#FCE8E6] text-[#A50E0E]'
+                      : 'bg-[#F2F5F7] dark:bg-[#24292F] text-[#1F1F1F] dark:text-[#E8EAED]'
+                  }`}
+                >
+                  {voiceSosEnabled ? <Mic className="w-3.5 h-3.5 animate-pulse" /> : <MicOff className="w-3.5 h-3.5" />}
+                  <span>{voiceSosEnabled ? 'Listening SOS' : 'Voice SOS'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => launchCheckInCountdown('manual_checkin')}
+                data-testid="hud-checkin-btn"
+                className="h-8 px-3 rounded-full bg-[#F2F5F7] dark:bg-[#24292F] text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <BellRing className="w-3.5 h-3.5 text-[#007B83]" />
+                <span>Check-in</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmArrivedSafe()}
+                className="h-8 px-3 rounded-full bg-[#007B83] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Arrived safe</span>
+              </button>
+            </div>
+
+            {voiceSosHeard && (
+              <div className="text-[11px] bg-[#FEF7E0] text-[#7A4100] rounded-lg px-2.5 py-1.5">
+                {voiceSosHeard}
+              </div>
+            )}
+            {guardianStatusNote && (
+              <div className="text-[11px] text-[#5E6368] dark:text-[#9AA0A6] flex items-center gap-1">
+                <Radio className="w-3 h-3 text-[#007B83]" />
+                <span>{guardianStatusNote}</span>
+                {guardianTrackingUrl && <Link2 className="w-3 h-3 text-[#007B83]" />}
+              </div>
+            )}
+
+            {/* Turn-by-Turn Steps List */}
+            {cleanSteps.length > 0 && (
+              <ol className="divide-y divide-[#F0F3F5] dark:divide-[#24292F]">
+                {cleanSteps.map((step, i) => {
+                  const isCurrent = i === guidance.activeStepIndex;
+                  const kind = getManeuverKind(step.instruction, step.maneuver);
+                  return (
+                    <li key={i}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setManualStepIndex(i);
+                          setDrawerOpen(false);
+                        }}
+                        className={`w-full py-2.5 flex items-start gap-2.5 text-left text-xs ${
+                          isCurrent
+                            ? 'text-[#004F54] dark:text-[#8CE0E5] font-semibold'
+                            : 'text-[#3C4043] dark:text-[#D2D5D9]'
+                        }`}
+                      >
+                        <TurnArrowIcon
+                          kind={kind}
+                          className={`w-4 h-4 shrink-0 mt-0.5 ${
+                            isCurrent ? 'text-[#007B83] dark:text-[#56C8D0]' : 'text-[#80868B]'
+                          }`}
+                        />
+                        <span className="flex-1 min-w-0">
+                          <span className="block leading-snug">{step.instruction}</span>
+                          {step.barrierWarning && (
+                            <span className="block text-[11px] text-[#B06000] dark:text-[#FDD663]">
+                              {step.barrierWarning}
+                            </span>
+                          )}
+                        </span>
+                        <span className="text-[11px] tabular-nums text-[#5E6368] dark:text-[#9AA0A6] shrink-0">
+                          {formatDist(step.distanceMetres)}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </div>
+        )}
+      </div>
+    </>
   );
 };

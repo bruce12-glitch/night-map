@@ -6,10 +6,12 @@ import {
   buildGuardianTrackingUrl,
   buildSmsAlertUrl,
   buildWhatsAppAlertUrl,
+  coalesceRouteSteps,
   computeBearingDegrees,
   evaluateLiveWalkGuidance,
   extractGroundedMapsSources,
   formatVoiceTurnInstruction,
+  getManeuverKind,
   isSafeHttpUri,
   parseGuardianTrackParam,
   sanitizePhoneForWhatsApp,
@@ -243,5 +245,22 @@ test('formatVoiceTurnInstruction outputs concise English and Tamil turn prompts'
     lang: 'ta',
   });
   assert.match(ta, /80 மீட்டரில்/);
+});
+
+test('coalesceRouteSteps collapses consecutive micro-segments while preserving turns and warnings', () => {
+  const raw: CommuterRouteStep[] = [
+    { instruction: 'Start walking along Anna Salai', roadName: 'Anna Salai', distanceMetres: '120', durationMinutes: 2, litStatus: 'documented_lit', maneuver: 'depart' },
+    { instruction: 'Continue onto Anna Salai', roadName: 'Anna Salai', distanceMetres: '20', durationMinutes: 1, litStatus: 'unknown', maneuver: 'continue' },
+    { instruction: 'Continue along the mapped path', roadName: 'Mapped footpath / street', distanceMetres: '12', durationMinutes: 1, litStatus: 'unknown', maneuver: 'continue' },
+    { instruction: 'Turn left onto Sardar Patel Road', roadName: 'Sardar Patel Road', distanceMetres: '300', durationMinutes: 4, litStatus: 'documented_lit', maneuver: 'turn-left' },
+    { instruction: 'Continue onto Footbridge', roadName: 'Footbridge', distanceMetres: '50', durationMinutes: 1, litStatus: 'unlit', barrierWarning: 'Stairs ahead' },
+    { instruction: 'Arrive at destination', roadName: 'Guindy Metro', distanceMetres: '0', durationMinutes: 1, litStatus: 'unknown', maneuver: 'arrive' },
+  ];
+  const merged = coalesceRouteSteps(raw);
+  assert.equal(merged.length, 4);
+  assert.equal(merged[0].distanceMetres, '152');
+  assert.equal(getManeuverKind(merged[1].instruction, merged[1].maneuver), 'left');
+  assert.equal(merged[2].barrierWarning, 'Stairs ahead');
+  assert.equal(getManeuverKind(merged[3].instruction, merged[3].maneuver), 'arrive');
 });
 

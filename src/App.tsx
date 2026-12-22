@@ -36,6 +36,7 @@ import {
   type WeatherAdvisory,
 } from './domain/commuterRouting';
 import {
+  coalesceRouteSteps,
   computeBearingDegrees,
   parseGuardianTrackParam,
   resolveStepCoordinate,
@@ -238,7 +239,11 @@ export default function App() {
   const [setHomeOpen, setSetHomeOpen] = useState(false);
 
   // Google Maps Platform dual-engine state & Case A demo-key quota defense
-  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      Boolean((window as unknown as { __gmpQuotaExceeded?: boolean }).__gmpQuotaExceeded),
+  );
   const [preferOfflineOsm, setPreferOfflineOsm] = useState(false);
   const [mapLibreFallbackToLeaflet, setMapLibreFallbackToLeaflet] = useState(
     () => (import.meta.env.VITE_MAP_ENGINE as string | undefined)?.trim().toLowerCase() === 'leaflet' || !isWebGLSupported(),
@@ -254,6 +259,12 @@ export default function App() {
   const [askMapsPlaceContext, setAskMapsPlaceContext] = useState<AskMapsPlaceContext | null>(null);
   const [streetViewTarget, setStreetViewTarget] = useState<StreetViewTarget | null>(null);
   const [liveWalkHudActive, setLiveWalkHudActive] = useState(false);
+  const [hudFocusStep, setHudFocusStep] = useState<{
+    position: LatLng;
+    heading?: number;
+    label?: string;
+    seq: number;
+  } | null>(null);
 
   const useGoogleMaps = Boolean(GOOGLE_MAPS_API_KEY) && !gmpQuotaExceeded && !preferOfflineOsm;
 
@@ -961,6 +972,11 @@ export default function App() {
   const activeRoute =
     displayedRoutes.find((r) => r.choiceKey === selectedChoice) ?? displayedRoutes[0] ?? null;
 
+  const coalescedActiveSteps = useMemo(
+    () => (activeRoute ? coalesceRouteSteps(activeRoute.steps) : []),
+    [activeRoute],
+  );
+
   const handleOpenAskMapsGlobal = useCallback(() => {
     setAskMapsPlaceContext(null);
     setAskMapsOpen(true);
@@ -973,10 +989,10 @@ export default function App() {
 
   const handleSelectStreetViewStep = useCallback(
     (stepIdx: number) => {
-      if (!activeRoute || stepIdx < 0 || stepIdx >= activeRoute.steps.length) return;
-      const step = activeRoute.steps[stepIdx];
+      if (!activeRoute || stepIdx < 0 || stepIdx >= coalescedActiveSteps.length) return;
+      const step = coalescedActiveSteps[stepIdx];
       const pos =
-        resolveStepCoordinate(activeRoute.steps, stepIdx, activeRoute.geometry) ??
+        resolveStepCoordinate(coalescedActiveSteps, stepIdx, activeRoute.geometry) ??
         destination.position;
       const heading = step.startLocation
         ? computeBearingDegrees(step.startLocation, pos)
@@ -989,7 +1005,7 @@ export default function App() {
         stepIndex: stepIdx,
       });
     },
-    [activeRoute, destination.position],
+    [activeRoute, coalescedActiveSteps, destination.position],
   );
 
   const handleLaunchLiveWalk = useCallback((route: CommuterRouteRecommendation) => {
@@ -1399,6 +1415,7 @@ export default function App() {
               )}
               onSearchThisArea={() => setNearbyAnchor(mapCenter)}
               hasActivePlaceFocus={Boolean(selectedPlace)}
+              bottomClearance={liveWalkHudActive ? 'hud' : 'sheet'}
             />
           ) : !mapLibreFallbackToLeaflet ? (
             <Suspense
@@ -1442,6 +1459,8 @@ export default function App() {
                 )}
                 onSearchThisArea={() => setNearbyAnchor(mapCenter)}
                 hasActivePlaceFocus={Boolean(selectedPlace)}
+                focusStep={liveWalkHudActive ? hudFocusStep : null}
+                bottomClearance={liveWalkHudActive ? 'hud' : 'sheet'}
                 onFallbackToLeaflet={() => setMapLibreFallbackToLeaflet(true)}
               />
             </Suspense>
@@ -1480,6 +1499,8 @@ export default function App() {
               )}
               onSearchThisArea={() => setNearbyAnchor(mapCenter)}
               hasActivePlaceFocus={Boolean(selectedPlace)}
+              focusStep={liveWalkHudActive ? hudFocusStep : null}
+              bottomClearance={liveWalkHudActive ? 'hud' : 'sheet'}
             />
           )}
 
@@ -1497,14 +1518,19 @@ export default function App() {
               onUpdateUserGps={setUserGps}
               onRerouteFromCurrentPos={handleRerouteFromCurrentPos}
               onOpenStreetView={(target) => setStreetViewTarget(target)}
+              onFocusStep={(s) => setHudFocusStep(s ? { ...s, seq: Date.now() } : null)}
               onOpenSos={() => setSosOpen(true)}
               onArrivedSafe={() => {
                 setLiveWalkHudActive(false);
+                setHudFocusStep(null);
                 setJourneysSubTab('live');
                 setActiveTab('journeys');
                 setDesktopPanelOpen(true);
               }}
-              onStopHud={() => setLiveWalkHudActive(false)}
+              onStopHud={() => {
+                setLiveWalkHudActive(false);
+                setHudFocusStep(null);
+              }}
             />
           )}
 
@@ -1878,7 +1904,7 @@ export default function App() {
         open={Boolean(streetViewTarget)}
         target={streetViewTarget}
         googleMapsActive={useGoogleMaps}
-        routeSteps={activeRoute?.steps ?? []}
+        routeSteps={coalescedActiveSteps}
         onSelectStepIndex={handleSelectStreetViewStep}
         onClose={() => setStreetViewTarget(null)}
       />

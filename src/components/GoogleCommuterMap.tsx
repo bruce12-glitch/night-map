@@ -55,6 +55,7 @@ export interface GoogleCommuterMapProps {
   showSearchAreaButton?: boolean;
   onSearchThisArea?: () => void;
   hasActivePlaceFocus?: boolean;
+  bottomClearance?: 'sheet' | 'hud' | 'none';
 }
 
 const LAYER_STORAGE_KEY = 'nightmaps_map_layers_v1';
@@ -307,6 +308,7 @@ export const GoogleCommuterMap: React.FC<GoogleCommuterMapProps> = ({
   showSearchAreaButton = false,
   onSearchThisArea,
   hasActivePlaceFocus = false,
+  bottomClearance = 'none',
 }) => {
   const layersWrapRef = useRef<HTMLDivElement | null>(null);
   const initialLayerState = useRef(
@@ -697,14 +699,14 @@ export const GoogleCommuterMap: React.FC<GoogleCommuterMapProps> = ({
         </button>
       )}
 
-      {/* Floating Street View Quick-Preview Pill (Desktop bottom-left next to Layers, Mobile bottom-left above sheet) */}
+      {/* Floating Street View Quick-Preview Pill (Desktop bottom-left next to Layers, Mobile bottom-left above sheet; hidden during HUD) */}
       {onOpenStreetView && streetViewQuickTarget && (
         <button
           type="button"
           onClick={() => onOpenStreetView(streetViewQuickTarget)}
           data-testid="map-streetview-btn"
           aria-label={`Open Street View for ${streetViewQuickTarget.title}`}
-          className="absolute left-3 bottom-[56dvh] md:bottom-6 md:left-[100px] z-[425] h-10 md:h-[74px] px-3.5 md:px-3 rounded-xl bg-white/95 dark:bg-[#282A2D]/95 hover:bg-[#D3F0F4] dark:hover:bg-[#1E3B3F] border-2 border-white dark:border-[#3C4043] gmap-shadow-lg flex md:flex-col items-center justify-center gap-1.5 md:gap-1 text-[#004F54] dark:text-[#8CE0E5] transition-colors"
+          className={`${bottomClearance === 'hud' ? 'hidden md:flex ' : 'flex '}absolute left-3 bottom-[56dvh] md:bottom-6 md:left-[100px] z-[425] h-10 md:h-[74px] px-3.5 md:px-3 rounded-xl bg-white/95 dark:bg-[#282A2D]/95 hover:bg-[#D3F0F4] dark:hover:bg-[#1E3B3F] border-2 border-white dark:border-[#3C4043] gmap-shadow-lg md:flex-col items-center justify-center gap-1.5 md:gap-1 text-[#004F54] dark:text-[#8CE0E5] transition-colors`}
         >
           <span className="w-6 h-6 md:w-8 md:h-8 rounded-lg bg-[#D3F0F4] dark:bg-[#007B83]/35 flex items-center justify-center text-[#007B83] dark:text-[#8CE0E5]">
             <Eye className="w-4 h-4" aria-hidden="true" />
@@ -715,10 +717,10 @@ export const GoogleCommuterMap: React.FC<GoogleCommuterMapProps> = ({
         </button>
       )}
 
-      {/* Iconic Google Maps Bottom-Left Square "Layers" Thumbnail (Desktop) & Top-Right Circular Button (Mobile) */}
+      {/* Iconic Google Maps Bottom-Left Square "Layers" Thumbnail (Desktop) & Top-Right Circular Button (Mobile; hidden during HUD) */}
       <div
         ref={layersWrapRef}
-        className={`absolute right-3 top-[116px] md:right-auto md:top-auto md:left-4 md:bottom-6 ${
+        className={`${bottomClearance === 'hud' ? 'hidden md:block ' : ''}absolute right-3 top-[116px] md:right-auto md:top-auto md:left-4 md:bottom-6 ${
           layersOpen ? 'z-[720]' : 'z-[430]'
         }`}
       >
@@ -828,8 +830,16 @@ export const GoogleCommuterMap: React.FC<GoogleCommuterMapProps> = ({
         )}
       </div>
 
-      {/* Bottom-Right My Location & Home Stack */}
-      <div className="absolute right-3 top-[166px] md:top-auto md:bottom-[132px] z-[420] flex flex-col items-center gap-1.5 md:gap-2">
+      {/* Bottom-Right My Location & Home Stack (Lifted cleanly above mobile bottom sheet / HUD bar) */}
+      <div
+        className={`absolute right-3 ${
+          bottomClearance === 'hud'
+            ? 'bottom-[96px]'
+            : bottomClearance === 'sheet'
+              ? 'bottom-[48dvh]'
+              : 'bottom-6'
+        } md:bottom-[132px] z-[420] flex flex-col items-center gap-1.5 md:gap-2 transition-all duration-200`}
+      >
         {homePlace && (
           <button
             type="button"

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Accessibility,
   AlertTriangle,
+  ArrowUp,
   ArrowUpDown,
   Banknote,
   BedDouble,
@@ -12,8 +13,11 @@ import {
   ChevronDown,
   ChevronUp,
   CloudRain,
+  CornerUpLeft,
+  CornerUpRight,
   Database,
   Eye,
+  Flag,
   Footprints,
   Home,
   Info,
@@ -22,6 +26,7 @@ import {
   MapPin,
   Navigation,
   Pill,
+  RotateCcw,
   Search,
   Share2,
   Shield,
@@ -39,7 +44,13 @@ import {
   type CommuterRouteRecommendation,
   type WeatherAdvisory,
 } from '../domain/commuterRouting';
-import { computeBearingDegrees, resolveStepCoordinate } from '../domain/liveWalkGuidance';
+import {
+  coalesceRouteSteps,
+  computeBearingDegrees,
+  getManeuverKind,
+  resolveStepCoordinate,
+  type ManeuverKind,
+} from '../domain/liveWalkGuidance';
 import type { LatLng } from '../domain/types';
 import { t, type Lang } from '../i18n/translations';
 import {
@@ -884,78 +895,90 @@ export const ExploreDirectionsPanel: React.FC<ExploreDirectionsPanelProps> = ({
                       />
 
                       {/* Turn-by-Turn Walking Steps Disclosure */}
-                      {route.steps.length > 0 && (
-                        <div className="pt-1 border-t border-[#E3E8EC] dark:border-[#3C4043]">
-                          <button
-                            type="button"
-                            onClick={() => setShowSteps((p) => !p)}
-                            aria-expanded={showSteps}
-                            className="w-full py-1.5 flex items-center justify-between text-xs font-semibold text-[#007B83] dark:text-[#56C8D0] hover:underline"
-                          >
-                            <span className="inline-flex items-center gap-1.5">
-                              <Footprints className="w-3.5 h-3.5" aria-hidden="true" />
-                              {t(lang, 'turnByTurn')} ({route.steps.length})
-                            </span>
-                            {showSteps ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                          </button>
+                      {(() => {
+                        const cleanSteps = coalesceRouteSteps(route.steps);
+                        if (cleanSteps.length === 0) return null;
+                        const renderStepIcon = (kind: ManeuverKind) => {
+                          if (kind === 'left' || kind === 'slight-left') return <CornerUpLeft className="w-3.5 h-3.5" aria-hidden="true" />;
+                          if (kind === 'right' || kind === 'slight-right') return <CornerUpRight className="w-3.5 h-3.5" aria-hidden="true" />;
+                          if (kind === 'uturn') return <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />;
+                          if (kind === 'arrive') return <Flag className="w-3.5 h-3.5" aria-hidden="true" />;
+                          return <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />;
+                        };
+                        return (
+                          <div className="pt-1 border-t border-[#E3E8EC] dark:border-[#3C4043]">
+                            <button
+                              type="button"
+                              onClick={() => setShowSteps((p) => !p)}
+                              aria-expanded={showSteps}
+                              className="w-full py-1.5 flex items-center justify-between text-xs font-semibold text-[#007B83] dark:text-[#56C8D0] hover:underline"
+                            >
+                              <span className="inline-flex items-center gap-1.5">
+                                <Footprints className="w-3.5 h-3.5" aria-hidden="true" />
+                                {t(lang, 'turnByTurn')} ({cleanSteps.length})
+                              </span>
+                              {showSteps ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                            </button>
 
-                          {showSteps && (
-                            <ol className="mt-2 space-y-2.5 pl-1">
-                              {route.steps.slice(0, 18).map((step, i) => {
-                                const stepPos = resolveStepCoordinate(route.steps, i, route.geometry);
-                                const stepHeading =
-                                  step.startLocation && stepPos
-                                    ? computeBearingDegrees(step.startLocation, stepPos)
-                                    : 0;
-                                return (
-                                  <li key={i} className="flex items-start gap-2.5 text-xs">
-                                    <span className="w-5 h-5 rounded-full bg-white dark:bg-[#282A2D] border border-[#DDE5E8] dark:border-[#3C4043] text-[#5E6368] dark:text-[#9AA0A6] text-[10px] font-semibold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
-                                      {i + 1}
-                                    </span>
-                                    <div className="min-w-0 flex-1">
-                                      <div className="font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
-                                        {step.instruction}
-                                      </div>
-                                      <div className="text-[11px] text-[#5E6368] dark:text-[#9AA0A6] tabular-nums">
-                                        {formatDist(step.distanceMetres)} ·{' '}
-                                        {step.litStatus === 'documented_lit'
-                                          ? 'Documented lit'
-                                          : step.litStatus === 'unlit'
-                                            ? 'Unlit / narrow stretch'
-                                            : 'Lighting unverified'}
-                                      </div>
-                                      {step.barrierWarning && (
-                                        <div className="text-[11px] font-medium text-[#B06000] dark:text-[#FDD663] mt-0.5">
-                                          {step.barrierWarning}
+                            {showSteps && (
+                              <ol className="mt-2 divide-y divide-[#F0F3F5] dark:divide-[#2A3036]">
+                                {cleanSteps.map((step, i) => {
+                                  const stepPos = resolveStepCoordinate(cleanSteps, i, route.geometry);
+                                  const stepHeading =
+                                    step.startLocation && stepPos
+                                      ? computeBearingDegrees(step.startLocation, stepPos)
+                                      : 0;
+                                  const kind = getManeuverKind(step.instruction, step.maneuver);
+                                  return (
+                                    <li key={i} className="py-2 flex items-start gap-2.5 text-xs">
+                                      <span className="w-6 h-6 rounded-full bg-[#F2F5F7] dark:bg-[#282A2D] text-[#004F54] dark:text-[#8CE0E5] flex items-center justify-center shrink-0 mt-0.5">
+                                        {renderStepIcon(kind)}
+                                      </span>
+                                      <div className="min-w-0 flex-1">
+                                        <div className="font-medium text-[#1F1F1F] dark:text-[#E8EAED] leading-snug">
+                                          {step.instruction}
                                         </div>
+                                        <div className="text-[11px] text-[#5E6368] dark:text-[#9AA0A6] tabular-nums">
+                                          {formatDist(step.distanceMetres)} ·{' '}
+                                          {step.litStatus === 'documented_lit'
+                                            ? 'Documented lit'
+                                            : step.litStatus === 'unlit'
+                                              ? 'Unlit / narrow stretch'
+                                              : 'Lighting unverified'}
+                                        </div>
+                                        {step.barrierWarning && (
+                                          <div className="text-[11px] font-medium text-[#B06000] dark:text-[#FDD663] mt-0.5">
+                                            {step.barrierWarning}
+                                          </div>
+                                        )}
+                                      </div>
+                                      {onOpenStreetView && stepPos && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            onOpenStreetView({
+                                              position: stepPos,
+                                              title: `Step ${i + 1}: ${step.instruction}`,
+                                              subtitle: step.roadName,
+                                              heading: stepHeading,
+                                              stepIndex: i,
+                                            })
+                                          }
+                                          aria-label={`Preview step ${i + 1} in Street View`}
+                                          title="Preview turn in Street View"
+                                          className="w-7 h-7 rounded-full hover:bg-[#D3F0F4] dark:hover:bg-[#007B83]/25 text-[#007B83] dark:text-[#56C8D0] flex items-center justify-center shrink-0 transition-colors"
+                                        >
+                                          <Eye className="w-3.5 h-3.5" />
+                                        </button>
                                       )}
-                                    </div>
-                                    {onOpenStreetView && stepPos && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          onOpenStreetView({
-                                            position: stepPos,
-                                            title: `Step ${i + 1}: ${step.instruction}`,
-                                            subtitle: step.roadName,
-                                            heading: stepHeading,
-                                            stepIndex: i,
-                                          })
-                                        }
-                                        aria-label={`Preview step ${i + 1} in Street View`}
-                                        title="Preview turn in Street View"
-                                        className="w-7 h-7 rounded-full hover:bg-[#D3F0F4] dark:hover:bg-[#007B83]/25 text-[#007B83] dark:text-[#56C8D0] flex items-center justify-center shrink-0 transition-colors"
-                                      >
-                                        <Eye className="w-3.5 h-3.5" />
-                                      </button>
-                                    )}
-                                  </li>
-                                );
-                              })}
-                            </ol>
-                          )}
-                        </div>
-                      )}
+                                    </li>
+                                  );
+                                })}
+                              </ol>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>
